@@ -400,7 +400,7 @@ input, select, textarea {
   border-radius: var(--radius-lg);
   padding: 1.75rem;
   box-shadow: var(--shadow-sm);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  transition: border-color 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .vaak-card:hover {
@@ -593,7 +593,7 @@ input, select, textarea {
   max-width: 520px;
   width: 100%;
   box-shadow: var(--shadow-lg);
-  animation: modalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: modalIn 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes modalIn {
@@ -859,6 +859,7 @@ input, select, textarea {
   overflow: hidden;
   background-color: var(--vaak-black-aubergine);
   border: 1px solid var(--border-subtle);
+  transition: border-color 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .spotlight-wrap.token-holder-halo {
@@ -940,6 +941,12 @@ input, select, textarea {
   border-radius: var(--radius-md);
   background-color: var(--vaak-dark-eggplant);
   border-left: 3px solid var(--vaak-muted-lilac);
+  animation: captionSlideIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes captionSlideIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .caption-card.overlap {
