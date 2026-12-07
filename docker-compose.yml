@@ -50,7 +50,15 @@ services:
     environment:
       PORT: "8001"
       MOCK: ${MOCK:-0}
-      SPEECH_PUBLIC_URL: ${PUBLIC_URL}
+      SPEECH_PUBLIC_URL: ${SPEECH_PUBLIC_URL:-}
+      MT_ENGINE: ${MT_ENGINE:-nllb}
+      NLLB_AUTO_CONVERT: ${NLLB_AUTO_CONVERT:-1}
+      TTS_ENGINE: ${TTS_ENGINE:-mms,gtts}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      MT_BEAM: ${MT_BEAM:-1}
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - speech_models:/models
     restart: unless-stopped
     networks: [vaak-net]
 
@@ -118,6 +126,7 @@ services:
 volumes:
   postgres_data:
   caddy_data:
+  speech_models:
 
 networks:
   vaak-net:

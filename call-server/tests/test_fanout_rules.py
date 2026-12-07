@@ -95,3 +95,45 @@ def test_drop_overlap_for_queue():
 
     # MAIN lane chunk is NEVER dropped for queue load reasons
     assert should_drop_overlap_for_queue(lane="main", in_flight=12, queue_depth=20, max_queue_depth=8) is False
+
+
+def test_same_listening_lang_triggers_auto_asr_and_translation(monkeypatch):
+    """If speaker and listener both listen in 'hi' while speaker speaks English, chunk must NOT be dropped."""
+    import asyncio
+    import time
+    import main as call_main
+    from rooms import Room, Participant
+
+    captured = {}
+
+    async def fake_process_chunk(**kwargs):
+        captured.update(kwargs)
+        return {
+            "chunk_id": kwargs["chunk_id"],
+            "participant_id": kwargs["participant_id"],
+            "detected_lang": "en",
+            "source_text": "Hello",
+            "translations": {"hi": {"text": "नमस्ते", "audio_url": None}},
+            "timings_ms": {"asr": 100, "mt": 80, "tts": 0, "total": 180},
+        }
+
+    delivered = []
+
+    class FakeWS:
+        async def send_json(self, msg):
+            delivered.append(msg)
+
+    monkeypatch.setattr(call_main.speech_client, "process_chunk", fake_process_chunk)
+    room = Room("r-same-lang")
+    speaker = Participant(participant_id="p-spk", name="Asha", lang="hi", room_id="r-same-lang")
+    speaker.lane = "main"
+    listener = Participant(participant_id="p-lis", name="Ravi", lang="hi", room_id="r-same-lang", ws=FakeWS())
+    room.participants["p-spk"] = speaker
+    room.participants["p-lis"] = listener
+
+    asyncio.run(call_main.process_and_fanout_chunk(room, speaker, "p-spk-0", b"\x00" * 100, time.time()))
+
+    assert captured["src_lang"] == "auto"
+    assert captured["tgt_langs"] == ["hi"]
+    assert len(delivered) == 1
+    assert delivered[0]["text"] == "नमस्ते"

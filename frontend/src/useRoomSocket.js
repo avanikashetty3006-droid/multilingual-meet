@@ -38,6 +38,7 @@ export function useRoomSocket({
   const socketRef = useRef(null);
   const reconnectTimeoutRef = useRef(null);
   const statsIntervalRef = useRef(null);
+  const baselineTimerRef = useRef(null);
   const closedByUsRef = useRef(false);
 
   // Keep references to latest values without re-triggering the connection effect
@@ -95,7 +96,16 @@ export function useRoomSocket({
           lang: langRef.current,
         }));
 
+        // Capture baseline WebRTC stats early (~500ms) so the first 2s tick reports real metrics immediately.
+        if (baselineTimerRef.current) clearTimeout(baselineTimerRef.current);
+        baselineTimerRef.current = setTimeout(() => {
+          if (!closedByUsRef.current && !simulateRef.current && getLiveKitStats) {
+            getLiveKitStats().catch(() => {});
+          }
+        }, 500);
+
         // net_stats every 2 seconds
+        if (baselineTimerRef.current) clearTimeout(baselineTimerRef.current);
         if (statsIntervalRef.current) clearInterval(statsIntervalRef.current);
         statsIntervalRef.current = setInterval(async () => {
           if (closedByUsRef.current) return;
@@ -161,6 +171,7 @@ export function useRoomSocket({
           closedByUsRef.current = true;
           onEndedRef.current?.();
         }
+        if (baselineTimerRef.current) clearTimeout(baselineTimerRef.current);
         if (statsIntervalRef.current) clearInterval(statsIntervalRef.current);
 
         // Ghost reconnect fix: only reconnect if NOT intentionally closed by us
@@ -180,6 +191,7 @@ export function useRoomSocket({
     return () => {
       // Mark as explicitly closed by us to prevent ghost reconnect
       closedByUsRef.current = true;
+      if (baselineTimerRef.current) clearTimeout(baselineTimerRef.current);
       if (statsIntervalRef.current) clearInterval(statsIntervalRef.current);
       if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
       if (socketRef.current) {

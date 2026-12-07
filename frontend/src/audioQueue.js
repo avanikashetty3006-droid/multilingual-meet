@@ -21,6 +21,9 @@ export class AudioQueue {
 
   enqueue(audioUrl) {
     if (!audioUrl) return;
+    if (this.isPlaying && typeof fetch === 'function' && /^(https?:\/\/|\/)/.test(audioUrl)) {
+      fetch(audioUrl, { credentials: 'same-origin' }).catch(() => {});
+    }
     this.queue.push(audioUrl);
     this._playNext();
   }

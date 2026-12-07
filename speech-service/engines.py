@@ -15,6 +15,7 @@ reason and chunks get HTTP 503.
 import io
 import logging
 import os
+import shutil
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -28,8 +29,8 @@ log = logging.getLogger("speech-engines")
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
 NLLB_TOKENIZER = os.getenv("NLLB_TOKENIZER", "facebook/nllb-200-distilled-600M")
 NLLB_CT2_DIR = os.getenv("NLLB_CT2_DIR", str(Path(__file__).parent / "models" / "nllb-600m-ct2"))
-MT_BEAM = int(os.getenv("MT_BEAM", "2"))
-THREADS = int(os.getenv("CPU_THREADS", "0"))  # 0 = library default
+MT_BEAM = int(os.getenv("MT_BEAM", "1"))
+THREADS = int(os.getenv("CPU_THREADS", "0")) or min(4, os.cpu_count() or 2)
 
 
 def pick_device() -> str:
@@ -46,7 +47,7 @@ class WhisperASR:
     def __init__(self, model_name: str = WHISPER_MODEL, device: str = "cpu"):
         from faster_whisper import WhisperModel  # type: ignore
         compute = "int8" if device == "cpu" else "float16"
-        log.info("loading faster-whisper %s on %s (%s)", model_name, device, compute)
+        log.info("loading faster-whisper %s on %s (%s, threads=%d)", model_name, device, compute, THREADS)
         self.model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=THREADS)
 
     def transcribe(self, samples: np.ndarray, language: Optional[str], prev_text: Optional[str]) -> Tuple[List[dict], Optional[str]]:
@@ -55,6 +56,7 @@ class WhisperASR:
             language=WHISPER.get(language) if language else None,
             beam_size=1,
             vad_filter=False,                      # the call server already cut the speech
+            without_timestamps=True,               # skip timestamp tokens for lower CPU latency
             initial_prompt=prev_text or None,
             condition_on_previous_text=False,
         )
@@ -64,14 +66,34 @@ class WhisperASR:
 
 
 class NllbMT:
+    @staticmethod
+    def ensure_converted(ct2_dir: str = NLLB_CT2_DIR, tokenizer_name: str = NLLB_TOKENIZER) -> None:
+        target = Path(ct2_dir)
+        if target.exists() and (target / "model.bin").is_file():
+            return
+        import ctranslate2  # type: ignore
+        tmp = target.with_name(target.name + ".tmp")
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        log.info("converting %s -> %s (one-time int8 CT2 setup)", tokenizer_name, target)
+        converter = ctranslate2.converters.TransformersConverter(tokenizer_name)
+        converter.convert(str(tmp), quantization="int8", force=True)
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        tmp.rename(target)
+
     def __init__(self, ct2_dir: str = NLLB_CT2_DIR, tokenizer_name: str = NLLB_TOKENIZER, device: str = "cpu"):
         import ctranslate2  # type: ignore
         from transformers import AutoTokenizer  # type: ignore
         if not Path(ct2_dir).exists():
-            raise FileNotFoundError(
-                f"NLLB model folder not found: {ct2_dir}. Convert it once with scripts/convert_nllb.ps1 "
-                "(see README) or set NLLB_CT2_DIR.")
-        log.info("loading NLLB CT2 model from %s", ct2_dir)
+            if os.getenv("NLLB_AUTO_CONVERT", "0") == "1":
+                self.ensure_converted(ct2_dir, tokenizer_name)
+            else:
+                raise FileNotFoundError(
+                    f"NLLB model folder not found: {ct2_dir}. Convert it once with scripts/convert_nllb.ps1 "
+                    "(see README) or set NLLB_CT2_DIR / NLLB_AUTO_CONVERT=1.")
+        log.info("loading NLLB CT2 model from %s (threads=%d, beam=%d)", ct2_dir, THREADS, MT_BEAM)
         self.translator = ctranslate2.Translator(ct2_dir, device=device, compute_type="int8",
                                                  inter_threads=1, intra_threads=THREADS)
         self.tokenizer_name = tokenizer_name
@@ -126,7 +148,7 @@ class IndicTrans2MT:
 
     EN_INDIC = "ai4bharat/indictrans2-en-indic-dist-200M"
     INDIC_EN = "ai4bharat/indictrans2-indic-en-dist-200M"
-    BEAMS = int(os.getenv("MT_BEAM", "2"))
+    BEAMS = MT_BEAM
 
     def __init__(self, device: str = "cpu"):
         import torch  # type: ignore
@@ -146,6 +168,10 @@ class IndicTrans2MT:
             tok = self.AutoTok.from_pretrained(name, trust_remote_code=True)
             dtype = self.torch.float16 if self.device == "cuda" else self.torch.float32
             model = self.AutoModel.from_pretrained(name, trust_remote_code=True, torch_dtype=dtype).to(self.device).eval()
+            if self.device == "cpu" and os.getenv("MT_QUANTIZE", "1") == "1":
+                model = self.torch.quantization.quantize_dynamic(
+                    model, {self.torch.nn.Linear}, dtype=self.torch.qint8
+                )
             self._models[name] = (model, tok)
         return self._models[name]
 
@@ -249,7 +275,7 @@ def build_mt(name: str, device: str):
     raise ValueError(f"unknown MT_ENGINE '{name}' (use indictrans2 or nllb)")
 
 
-def load_real_pipeline_parts(preload_voices=("hi", "kn")):
+def load_real_pipeline_parts(preload_voices=("en", "hi", "kn")):
     """Load all three engines. Raises if something is missing (main.py reports that instead of crashing)."""
     device = pick_device()
     asr = WhisperASR(device=device)

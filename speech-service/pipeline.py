@@ -9,6 +9,7 @@ Engines are plain objects with these methods, so tests can use fakes and the rea
 import logging
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -55,6 +56,8 @@ class Pipeline:
     def _save_wav(self, wav_bytes: bytes) -> str:
         name = f"{uuid.uuid4().hex}.wav"
         (self.audio_dir / name).write_bytes(wav_bytes)
+        if not self.public_url:
+            return f"/audio/{name}"
         return f"{self.public_url}/audio/{name}"
 
     # --------------------------------------------------------------------- main
@@ -97,11 +100,26 @@ class Pipeline:
         tts_ms = 0
         if want_audio and translations:
             t0 = time.perf_counter()
-            for lang, tr in translations.items():
+            items = [(lang, tr) for lang, tr in translations.items() if tr.get("text")]
+            if len(items) == 1:
+                lang, tr = items[0]
                 try:
                     tr["audio_url"] = self._save_wav(self.tts.synthesize(tr["text"], lang))
                 except Exception as e:
                     log.warning("TTS %s failed: %s", lang, e)
+            elif items:
+                def _synth(item):
+                    lang, tr = item
+                    return lang, tr, self.tts.synthesize(tr["text"], lang)
+
+                with ThreadPoolExecutor(max_workers=min(4, len(items))) as pool:
+                    futures = [(lang, pool.submit(_synth, (lang, tr))) for lang, tr in items]
+                    for lang, fut in futures:
+                        try:
+                            _, tr, wav = fut.result()
+                            tr["audio_url"] = self._save_wav(wav)
+                        except Exception as e:
+                            log.warning("TTS %s failed: %s", lang, e)
             tts_ms = ms_since(t0)
 
         return {"detected_lang": detected, "source_text": text, "translations": translations,

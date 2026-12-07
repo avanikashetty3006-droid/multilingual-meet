@@ -58,7 +58,7 @@ MIN_HOLD_MS: int = int(os.getenv("TOKEN_MIN_HOLD_MS", str(_token_cfg.get("min_ho
 VAD_THRESHOLD: float = float(os.getenv("VAD_THRESHOLD", "0.5"))
 VAD_NEG_THRESHOLD: float = float(os.getenv("VAD_NEG_THRESHOLD", str(max(VAD_THRESHOLD - 0.15, 0.01))))
 VAD_START_FRAMES: int = int(os.getenv("VAD_START_FRAMES", "2"))  # 2 * 32ms = 64ms fast onset
-VAD_END_SILENCE_MS: int = int(os.getenv("VAD_END_SILENCE_MS", "500"))
+VAD_END_SILENCE_MS: int = int(os.getenv("VAD_END_SILENCE_MS", "350"))
 VAD_MODEL_PATH: Path = Path(os.getenv("VAD_MODEL_PATH", str(DEFAULT_MODEL_PATH)))
 
 # Energy gate tunables (MOCK=1)

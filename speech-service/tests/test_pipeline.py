@@ -198,3 +198,10 @@ def test_cleanup_deletes_only_old_generated_files(tmp_path):
     os.utime(d / "mock_hi.wav", (now - 9999, now - 9999))
     assert cleanup_old_audio(d, 600, now=now) == 1
     assert sorted(p.name for p in d.glob("*.wav")) == ["mock_hi.wav", "new.wav", "sample.wav"]
+
+
+def test_empty_public_url_returns_relative_audio_path(tmp_path):
+    p = Pipeline(FakeASR(), FakeMT(), FakeTTS(), tmp_path / "audio", "")
+    r = p.run(tone(), "auto", ["hi", "kn"], True)
+    assert r["translations"]["hi"]["audio_url"].startswith("/audio/")
+    assert r["translations"]["kn"]["audio_url"].startswith("/audio/")

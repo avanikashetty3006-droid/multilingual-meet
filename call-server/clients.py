@@ -21,6 +21,20 @@ class SpeechServiceClient:
         self.base_url = base_url.rstrip("/")
         self.avg_latency_ms: Optional[float] = 950.0
         self.queue_depth: int = 0
+        self._http: Optional[httpx.AsyncClient] = None
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._http is None or self._http.is_closed:
+            self._http = httpx.AsyncClient(
+                timeout=SPEECH_SERVICE_TIMEOUT_S,
+                limits=httpx.Limits(max_keepalive_connections=16, max_connections=32),
+            )
+        return self._http
+
+    async def aclose(self) -> None:
+        if self._http is not None and not self._http.is_closed:
+            await self._http.aclose()
+            self._http = None
 
     async def fetch_health(self) -> Dict[str, Any]:
         """Polls GET /v1/health from the speech service."""
@@ -28,14 +42,13 @@ class SpeechServiceClient:
             self.avg_latency_ms = 850.0
             return {"status": "ok", "queue_depth": 0, "avg_latency_ms": self.avg_latency_ms, "device": "cpu"}
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
-                res = await client.get(f"{self.base_url}/v1/health")
-                if res.status_code == 200:
-                    data = res.json()
-                    raw_latency = data.get("avg_latency_ms")
-                    self.avg_latency_ms = float(raw_latency) if raw_latency is not None else None
-                    self.queue_depth = int(data.get("queue_depth", 0))
-                    return data
+            res = await self._client().get(f"{self.base_url}/v1/health", timeout=3.0)
+            if res.status_code == 200:
+                data = res.json()
+                raw_latency = data.get("avg_latency_ms")
+                self.avg_latency_ms = float(raw_latency) if raw_latency is not None else None
+                self.queue_depth = int(data.get("queue_depth", 0))
+                return data
         except Exception as e:
             logger.warning(f"Speech service health check failed: {e}")
         return {"status": "unreachable", "queue_depth": self.queue_depth, "avg_latency_ms": None}
@@ -86,14 +99,18 @@ class SpeechServiceClient:
         files = {"audio": (f"{chunk_id}.wav", audio_wav_bytes, "audio/wav")}
 
         try:
-            async with httpx.AsyncClient(timeout=SPEECH_SERVICE_TIMEOUT_S) as client:
-                res = await client.post(f"{self.base_url}/v1/process-chunk", data=data, files=files)
-                if res.status_code == 200:
-                    return res.json()
-                elif res.status_code == 429:
-                    logger.warning(f"Speech service rate limit (429) on chunk {chunk_id}")
-                else:
-                    logger.error(f"Speech service error {res.status_code}: {res.text}")
+            res = await self._client().post(
+                f"{self.base_url}/v1/process-chunk",
+                data=data,
+                files=files,
+                timeout=SPEECH_SERVICE_TIMEOUT_S,
+            )
+            if res.status_code == 200:
+                return res.json()
+            elif res.status_code == 429:
+                logger.warning(f"Speech service rate limit (429) on chunk {chunk_id}")
+            else:
+                logger.error(f"Speech service error {res.status_code}: {res.text}")
         except httpx.TimeoutException:
             logger.warning(f"Speech service call timed out (>{SPEECH_SERVICE_TIMEOUT_S}s) for chunk {chunk_id}")
         except Exception as e:

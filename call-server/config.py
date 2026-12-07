@@ -44,10 +44,10 @@ CHANNELS = int(audio_cfg.get("channels", 1))
 FRAME_SAMPLES = int(audio_cfg.get("frame_samples", 512))
 FRAME_BYTES = int(audio_cfg.get("frame_bytes", 1024))
 MIN_CHUNK_MS = int(audio_cfg.get("min_chunk_ms", 400))
-MAX_CHUNK_SEC = float(audio_cfg.get("max_chunk_sec", 4.0))
+MAX_CHUNK_SEC = float(audio_cfg.get("max_chunk_sec", 3.0))
 
 # Timeouts
-SPEECH_SERVICE_TIMEOUT_S = float(timeout_cfg.get("speech_service_s", 6.0))
+SPEECH_SERVICE_TIMEOUT_S = float(os.getenv("SPEECH_SERVICE_TIMEOUT_S", str(timeout_cfg.get("speech_service_s", 12.0))))
 HEALTH_POLL_INTERVAL_S = float(timeout_cfg.get("health_poll_interval_s", 2.0))
 
 # Limits (from shared/config.yaml)

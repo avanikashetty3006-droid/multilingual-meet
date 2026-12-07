@@ -66,6 +66,9 @@ async def cleanup_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global executor
+    if getattr(executor, "_shutdown", False):
+        executor = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="speech")
     mock.ensure_audio_files(AUDIO_DIR)
     tasks = [asyncio.create_task(cleanup_loop())]
     if not MOCK and pipeline is None:

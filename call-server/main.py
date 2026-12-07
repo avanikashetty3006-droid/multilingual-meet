@@ -349,10 +349,13 @@ a10 = build_a10()
 async def lifespan(app: FastAPI):
     net_task = asyncio.create_task(network_evaluator_loop())
     mock_task = asyncio.create_task(mock_gateway_loop()) if MOCK else None
-    yield
-    net_task.cancel()
-    if mock_task:
-        mock_task.cancel()
+    try:
+        yield
+    finally:
+        net_task.cancel()
+        if mock_task:
+            mock_task.cancel()
+        await speech_client.aclose()
 
 
 app = FastAPI(title="Multilingual Meet Call Server (Role 2)", lifespan=lifespan)
@@ -547,8 +550,9 @@ async def process_and_fanout_chunk(
         )
         return
 
-    # Unique target languages in the room, excluding speaker's language
-    tgt_langs = [l for l in room.get_unique_target_languages(speaker.participant_id) if l != speaker.lang]
+    # Unique listening languages requested by other participants in the room.
+    # Do NOT filter by speaker.lang (that is the speaker's LISTENING language, not spoken language).
+    tgt_langs = room.get_unique_target_languages(speaker.participant_id)
     if not tgt_langs:
         return
 
@@ -556,7 +560,7 @@ async def process_and_fanout_chunk(
     is_any_audio = room.is_any_listener_in_audio_mode(speaker.participant_id)
     want_audio = should_want_audio(lane, is_any_audio)
 
-    # Call speech service once per chunk
+    # Call speech service once per chunk; let ASR auto-detect spoken language since hello.lang is listening preference.
     room.in_flight_speech_calls += 1
     t0_speech = time.time()
     try:
@@ -565,7 +569,7 @@ async def process_and_fanout_chunk(
             room_id=room.room_id,
             participant_id=speaker.participant_id,
             chunk_id=chunk_id,
-            src_lang=speaker.lang or "auto",
+            src_lang=getattr(speaker, "spoken_lang", None) or "auto",
             tgt_langs=tgt_langs,
             want_audio=want_audio,
         )

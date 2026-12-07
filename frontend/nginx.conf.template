@@ -20,16 +20,17 @@ server {
     add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
     add_header Permissions-Policy "camera=(self), microphone=(self), geolocation=(), payment=()" always;
     # No 'unsafe-inline' for scripts. LIVEKIT_PUBLIC_HOST is filled in from the environment (e.g. lk.example.com).
-    add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; media-src 'self' blob:; connect-src 'self' ws://$host wss://$host wss://${LIVEKIT_PUBLIC_HOST} https://${LIVEKIT_PUBLIC_HOST} https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'self'" always;
+    # Note: 'blob:' in script-src is required for the mic AudioWorklet module (micWorklet.js), and $http_host preserves non-80/443 ports.
+    add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' blob: https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; media-src 'self' blob:; connect-src 'self' ws://$http_host wss://$http_host wss://${LIVEKIT_PUBLIC_HOST} https://${LIVEKIT_PUBLIC_HOST} https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'self'" always;
 
     # ---- API (prefix is kept: /api/v1/... -> call-server /api/v1/...) ----
     location /api/ {
         proxy_pass http://call-server:8000;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
-        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Host $http_host;
         proxy_read_timeout 30s;
     }
 
@@ -39,18 +40,18 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
-        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Host $http_host;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
     }
 
-    # ---- Translated speech audio produced by speech-service (SPEECH_PUBLIC_URL = your site URL) ----
+    # ---- Translated speech audio produced by speech-service ----
     location /audio/ {
         proxy_pass http://speech-service:8001;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
     }
 
     # ---- static assets: hashed files can be cached for a long time ----
@@ -70,6 +71,6 @@ server {
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
         add_header Permissions-Policy "camera=(self), microphone=(self), geolocation=(), payment=()" always;
-        add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; media-src 'self' blob:; connect-src 'self' ws://$host wss://$host wss://${LIVEKIT_PUBLIC_HOST} https://${LIVEKIT_PUBLIC_HOST} https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'self'" always;
+        add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' blob: https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; media-src 'self' blob:; connect-src 'self' ws://$http_host wss://$http_host wss://${LIVEKIT_PUBLIC_HOST} https://${LIVEKIT_PUBLIC_HOST} https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'self'" always;
     }
 }
