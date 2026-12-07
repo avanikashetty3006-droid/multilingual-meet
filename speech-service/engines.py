@@ -16,13 +16,14 @@ import io
 import logging
 import os
 import shutil
+import threading
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 import numpy as np
 
 from audio_io import encode_wav
-from langs import MMS, NLLB, WHISPER
+from langs import MMS, NLLB, SUPPORTED, WHISPER
 
 log = logging.getLogger("speech-engines")
 
@@ -98,12 +99,14 @@ class NllbMT:
                                                  inter_threads=1, intra_threads=THREADS)
         self.tokenizer_name = tokenizer_name
         self._tok = {}
+        self._tok_lock = threading.Lock()
         self._AutoTokenizer = AutoTokenizer
 
     def _tokenizer(self, src_code: str):
-        if src_code not in self._tok:
-            self._tok[src_code] = self._AutoTokenizer.from_pretrained(self.tokenizer_name, src_lang=src_code)
-        return self._tok[src_code]
+        with self._tok_lock:
+            if src_code not in self._tok:
+                self._tok[src_code] = self._AutoTokenizer.from_pretrained(self.tokenizer_name, src_lang=src_code)
+            return self._tok[src_code]
 
     def translate(self, text: str, src: str, tgt: str) -> str:
         if src not in NLLB or tgt not in NLLB:
@@ -122,18 +125,22 @@ class MmsTTS:
     def __init__(self, device: str = "cpu"):
         import torch  # type: ignore
         from transformers import AutoTokenizer, VitsModel  # type: ignore
+        if device == "cpu":
+            torch.set_num_threads(THREADS)
         self.torch, self.AutoTokenizer, self.VitsModel, self.device = torch, AutoTokenizer, VitsModel, device
         self._models = {}
+        self._lock = threading.Lock()
 
     def _load(self, lang: str):
-        if lang not in self._models:
-            if lang not in MMS:
-                raise ValueError(f"no TTS voice for {lang}")
-            name = f"facebook/mms-tts-{MMS[lang]}"
-            log.info("loading TTS voice %s", name)
-            self._models[lang] = (self.VitsModel.from_pretrained(name).to(self.device).eval(),
-                                  self.AutoTokenizer.from_pretrained(name))
-        return self._models[lang]
+        with self._lock:
+            if lang not in self._models:
+                if lang not in MMS:
+                    raise ValueError(f"no TTS voice for {lang}")
+                name = f"facebook/mms-tts-{MMS[lang]}"
+                log.info("loading TTS voice %s", name)
+                self._models[lang] = (self.VitsModel.from_pretrained(name).to(self.device).eval(),
+                                      self.AutoTokenizer.from_pretrained(name))
+            return self._models[lang]
 
     def synthesize(self, text: str, lang: str) -> bytes:
         model, tok = self._load(lang)
@@ -275,15 +282,17 @@ def build_mt(name: str, device: str):
     raise ValueError(f"unknown MT_ENGINE '{name}' (use indictrans2 or nllb)")
 
 
-def load_real_pipeline_parts(preload_voices=("en", "hi", "kn")):
+def load_real_pipeline_parts(preload_voices=SUPPORTED):
     """Load all three engines. Raises if something is missing (main.py reports that instead of crashing)."""
+    env_preload = parse_list(os.getenv("PRELOAD_VOICES", ""))
+    voices = tuple(env_preload) if env_preload else tuple(preload_voices)
     device = pick_device()
     asr = WhisperASR(device=device)
     mt = build_mt(os.getenv("MT_ENGINE", "indictrans2"), device)
     if hasattr(mt, "preload"):
         mt.preload()
     tts = build_tts(os.getenv("TTS_ENGINE", "mms,gtts"), device)
-    for lang in preload_voices:   # warm the most used voices so the first request is not slow
+    for lang in voices:   # preload all supported voices so no listener stalls on first speech
         try:
             tts._load(lang)
         except Exception as e:

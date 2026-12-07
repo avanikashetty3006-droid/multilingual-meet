@@ -38,6 +38,9 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
       SPEECH_SERVICE_URL: http://speech-service:8001
       SPEAKER_SERVICE_URL: http://speaker-service:8002
+      SPEECH_SERVICE_LATENCY_MAX_MS: ${SPEECH_SERVICE_LATENCY_MAX_MS:-8000}
+      HYSTERESIS_WINDOWS: ${HYSTERESIS_WINDOWS:-2}
+      INITIAL_MODE: ${INITIAL_MODE:-audio}
       MOCK: ${MOCK:-0}
     depends_on:
       postgres:
@@ -54,7 +57,7 @@ services:
       MT_ENGINE: ${MT_ENGINE:-nllb}
       NLLB_AUTO_CONVERT: ${NLLB_AUTO_CONVERT:-1}
       TTS_ENGINE: ${TTS_ENGINE:-mms,gtts}
-      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_MODEL: ${WHISPER_MODEL:-tiny}
       MT_BEAM: ${MT_BEAM:-1}
       HF_TOKEN: ${HF_TOKEN:-}
     volumes:

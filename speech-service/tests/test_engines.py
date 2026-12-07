@@ -92,3 +92,21 @@ def test_indictrans2_pivots_indic_to_indic_through_english(monkeypatch):
 def test_same_language_is_returned_unchanged(monkeypatch):
     mt, calls = _mt(monkeypatch)
     assert mt.translate("hello", "kn", "kn") == "hello" and calls == []
+
+
+def test_load_real_pipeline_parts_preloads_all_supported_voices(monkeypatch):
+    loaded_voices = []
+
+    class DummyTTS:
+        def _load(self, lang):
+            loaded_voices.append(lang)
+
+    monkeypatch.delenv("PRELOAD_VOICES", raising=False)
+    monkeypatch.setenv("MT_ENGINE", "nllb")
+    monkeypatch.setattr(engines, "pick_device", lambda: "cpu")
+    monkeypatch.setattr(engines, "WhisperASR", lambda device: object())
+    monkeypatch.setattr(engines, "build_mt", lambda name, device: object())
+    monkeypatch.setattr(engines, "build_tts", lambda spec, device: DummyTTS())
+
+    engines.load_real_pipeline_parts()
+    assert tuple(loaded_voices) == engines.SUPPORTED

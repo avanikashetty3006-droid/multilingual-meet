@@ -151,3 +151,28 @@ def test_unknown_speech_latency_does_not_block_audio():
     assert mode == "audio"
     assert changed is True
     assert reason == "good_network"
+
+
+def test_qos_config_env_overrides(monkeypatch):
+    import importlib
+    import config as cs_config
+
+    for var in ("SPEECH_SERVICE_LATENCY_MAX_MS", "HYSTERESIS_WINDOWS", "INITIAL_MODE"):
+        monkeypatch.delenv(var, raising=False)
+    importlib.reload(cs_config)
+    assert cs_config.SPEECH_SERVICE_LATENCY_MAX_MS == 3000.0
+    assert cs_config.HYSTERESIS_WINDOWS == 3
+    assert cs_config.INITIAL_MODE == "subtitle"
+
+    monkeypatch.setenv("SPEECH_SERVICE_LATENCY_MAX_MS", "8000")
+    monkeypatch.setenv("HYSTERESIS_WINDOWS", "2")
+    monkeypatch.setenv("INITIAL_MODE", "audio")
+    importlib.reload(cs_config)
+    try:
+        assert cs_config.SPEECH_SERVICE_LATENCY_MAX_MS == 8000.0
+        assert cs_config.HYSTERESIS_WINDOWS == 2
+        assert cs_config.INITIAL_MODE == "audio"
+    finally:
+        for var in ("SPEECH_SERVICE_LATENCY_MAX_MS", "HYSTERESIS_WINDOWS", "INITIAL_MODE"):
+            monkeypatch.delenv(var, raising=False)
+        importlib.reload(cs_config)

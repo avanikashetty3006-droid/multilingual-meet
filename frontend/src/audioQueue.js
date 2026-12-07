@@ -52,6 +52,7 @@ export class AudioQueue {
     this._duckStart();
 
     const audio = new Audio(nextUrl);
+    audio.preload = 'auto';
     this.currentAudio = audio;
 
     let finished = false;
