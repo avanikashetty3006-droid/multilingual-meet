@@ -452,7 +452,7 @@ def build_asr(name: str, device: str):
 
 
 def build_mt(name: str, device: str):
-    name = (name or "indictrans2").strip().lower()
+    name = (name or "groq").strip().lower()
     if name == "indictrans2":
         return IndicTrans2MT(device=device)
     if name == "nllb":
@@ -475,7 +475,7 @@ def load_real_pipeline_parts(preload_voices=SUPPORTED):
     asr = WhisperASR(device=device) if asr_name in ("", "whisper", "local") else build_asr(asr_name, device)
     if hasattr(asr, "preload"):
         asr.preload()
-    mt = build_mt(os.getenv("MT_ENGINE", "indictrans2"), device)
+    mt = build_mt(os.getenv("MT_ENGINE", "groq"), device)
     if hasattr(mt, "preload"):
         mt.preload()
     tts = build_tts(os.getenv("TTS_ENGINE", "mms,gtts"), device)
