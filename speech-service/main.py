@@ -46,7 +46,8 @@ def load_models_blocking():
         import engines
         asr, mt, tts, dev = engines.load_real_pipeline_parts()
         pipeline = Pipeline(asr, mt, tts, AUDIO_DIR, PUBLIC_URL)
-        device, whisper_name, load_error = dev, engines.WHISPER_MODEL, None
+        asr_model = asr.model if isinstance(getattr(asr, "model", None), str) else engines.WHISPER_MODEL
+        device, whisper_name, load_error = dev, asr_model, None
         log.info("real pipeline ready on %s", dev)
     except Exception as e:  # noqa: BLE001
         load_error = f"{type(e).__name__}: {e}"

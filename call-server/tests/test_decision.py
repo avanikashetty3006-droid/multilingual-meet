@@ -157,22 +157,25 @@ def test_qos_config_env_overrides(monkeypatch):
     import importlib
     import config as cs_config
 
-    for var in ("SPEECH_SERVICE_LATENCY_MAX_MS", "HYSTERESIS_WINDOWS", "INITIAL_MODE"):
+    for var in ("GOOD_RTT_MAX_MS", "SPEECH_SERVICE_LATENCY_MAX_MS", "HYSTERESIS_WINDOWS", "INITIAL_MODE"):
         monkeypatch.delenv(var, raising=False)
     importlib.reload(cs_config)
+    assert cs_config.GOOD_RTT_MAX_MS == 150.0
     assert cs_config.SPEECH_SERVICE_LATENCY_MAX_MS == 3000.0
     assert cs_config.HYSTERESIS_WINDOWS == 3
     assert cs_config.INITIAL_MODE == "subtitle"
 
+    monkeypatch.setenv("GOOD_RTT_MAX_MS", "600")
     monkeypatch.setenv("SPEECH_SERVICE_LATENCY_MAX_MS", "8000")
     monkeypatch.setenv("HYSTERESIS_WINDOWS", "2")
     monkeypatch.setenv("INITIAL_MODE", "audio")
     importlib.reload(cs_config)
     try:
+        assert cs_config.GOOD_RTT_MAX_MS == 600.0
         assert cs_config.SPEECH_SERVICE_LATENCY_MAX_MS == 8000.0
         assert cs_config.HYSTERESIS_WINDOWS == 2
         assert cs_config.INITIAL_MODE == "audio"
     finally:
-        for var in ("SPEECH_SERVICE_LATENCY_MAX_MS", "HYSTERESIS_WINDOWS", "INITIAL_MODE"):
+        for var in ("GOOD_RTT_MAX_MS", "SPEECH_SERVICE_LATENCY_MAX_MS", "HYSTERESIS_WINDOWS", "INITIAL_MODE"):
             monkeypatch.delenv(var, raising=False)
         importlib.reload(cs_config)

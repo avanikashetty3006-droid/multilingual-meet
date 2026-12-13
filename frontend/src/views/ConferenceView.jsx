@@ -241,7 +241,13 @@ export function ConferenceView({ session, onLeave }) {
               value={currentLang}
               onChange={handleLangChange}
               className="select-custom"
-              style={{ padding: '4px 8px', fontSize: '0.8rem', backgroundColor: 'var(--vaak-dark-eggplant)' }}
+              style={{
+                padding: '4px 10px',
+                fontSize: '0.8rem',
+                backgroundColor: '#211526',
+                color: '#e8e2e8',
+                border: '1px solid rgba(162, 143, 165, 0.35)',
+              }}
             >
               <option value="en">English</option>
               <option value="hi">Hindi (हिंदी)</option>
@@ -310,6 +316,8 @@ export function ConferenceView({ session, onLeave }) {
           <SubtitlePanel
             mainCaptions={mainCaptions}
             overlapCaptions={overlapCaptions}
+            participants={participants}
+            currentLang={currentLang}
           />
         </aside>
       </div>

@@ -6,11 +6,20 @@ import { latestPerTalker } from './captions';
  * - Main lane captions (from token holder).
  * - Overlap lane captions ("Also speaking": one line per talker, max 2 talkers, Contract A4/B1).
  */
-export function SubtitlePanel({ mainCaptions, overlapCaptions }) {
+export function SubtitlePanel({ mainCaptions, overlapCaptions, participants = [], currentLang }) {
   const alsoSpeaking = latestPerTalker(overlapCaptions, 2);
+  const langsInRoom = new Set(participants.map((p) => p.lang).filter(Boolean));
+  const allSameLang = participants.length >= 2 && langsInRoom.size === 1;
+  const sharedLang = allSameLang ? [...langsInRoom][0] : currentLang;
 
   return (
     <div className="subtitles-container">
+      {allSameLang && (
+        <div className="same-lang-hint">
+          All participants have <strong>Listening</strong> set to <code>{(sharedLang || '').toUpperCase()}</code>.
+          Switch <strong>Listening</strong> (top-right) to another language like <strong>Hindi</strong> or <strong>Kannada</strong> to receive live translations.
+        </div>
+      )}
       {/* Main Speaker Lane */}
       <div className="subtitle-lane main-lane">
         <div className="lane-header">

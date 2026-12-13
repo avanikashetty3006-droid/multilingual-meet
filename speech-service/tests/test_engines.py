@@ -110,3 +110,120 @@ def test_load_real_pipeline_parts_preloads_all_supported_voices(monkeypatch):
 
     engines.load_real_pipeline_parts()
     assert tuple(loaded_voices) == engines.SUPPORTED
+
+
+def test_groq_asr_and_mt_with_mock_transport(monkeypatch):
+    import httpx
+    import numpy as np
+
+    def asr_handler(request):
+        assert request.url.path.endswith("/audio/transcriptions")
+        assert request.headers["authorization"] == "Bearer gsk_test"
+        return httpx.Response(200, json={
+            "language": "english",
+            "text": "Hello everyone",
+            "segments": [{"text": " Hello everyone", "no_speech_prob": 0.01, "avg_logprob": -0.2}],
+        })
+
+    def mt_handler(request):
+        assert request.url.path.endswith("/chat/completions")
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "सभी को नमस्कार"}}]
+        })
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    asr = engines.build_asr("groq", "cpu")
+    asr.client = httpx.Client(
+        base_url="https://api.groq.com/openai/v1",
+        headers={"Authorization": "Bearer gsk_test"},
+        transport=httpx.MockTransport(asr_handler),
+    )
+    segs, det = asr.transcribe(np.zeros(1600, dtype=np.float32), None, None)
+    assert det == "en"
+    assert segs[0]["text"] == " Hello everyone"
+
+    mt = engines.build_mt("groq", "cpu")
+    mt.client = httpx.Client(
+        base_url="https://api.groq.com/openai/v1",
+        headers={"Authorization": "Bearer gsk_test"},
+        transport=httpx.MockTransport(mt_handler),
+    )
+    assert mt.translate("Hello everyone", "en", "hi") == "सभी को नमस्कार"
+    assert mt.translate("Hello", "en", "en") == "Hello"
+
+
+def test_groq_asr_drops_unsupported_hallucinated_language(monkeypatch):
+    import httpx
+    import numpy as np
+
+    def asr_handler(request):
+        return httpx.Response(200, json={
+            "language": "icelandic",
+            "text": "Það er þá fædd.",
+            "segments": [{"text": " Það er þá fædd.", "no_speech_prob": 0.1, "avg_logprob": -0.3}],
+        })
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    asr = engines.build_asr("groq", "cpu")
+    asr.client = httpx.Client(
+        base_url="https://api.groq.com/openai/v1",
+        headers={"Authorization": "Bearer gsk_test"},
+        transport=httpx.MockTransport(asr_handler),
+    )
+    segs, det = asr.transcribe(np.zeros(1600, dtype=np.float32), None, None)
+    assert segs == []
+    assert det is None
+
+
+def test_groq_retries_once_on_stale_connection(monkeypatch):
+    import httpx
+    import numpy as np
+
+    calls = {"n": 0}
+
+    def asr_handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return httpx.Response(200, json={
+            "language": "en",
+            "text": "Recovered chunk",
+            "segments": [{"text": " Recovered chunk", "no_speech_prob": 0.02, "avg_logprob": -0.2}],
+        })
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    asr = engines.build_asr("groq", "cpu")
+    asr.client = httpx.Client(
+        base_url="https://api.groq.com/openai/v1",
+        headers={"Authorization": "Bearer gsk_test"},
+        transport=httpx.MockTransport(asr_handler),
+    )
+    segs, det = asr.transcribe(np.zeros(1600, dtype=np.float32), None, None)
+    assert calls["n"] == 2
+    assert det == "en"
+    assert segs[0]["text"] == " Recovered chunk"
+
+
+def test_groq_mt_pins_working_fallback_after_404(monkeypatch):
+    import httpx
+
+    seen_models = []
+
+    def mt_handler(request):
+        import json
+        payload = json.loads(request.content.decode("utf-8"))
+        seen_models.append(payload["model"])
+        if payload["model"] == "bad-model":
+            return httpx.Response(404, json={"error": {"message": "not found"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "नमस्ते"}}]})
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    mt = engines.GroqMT(model="bad-model")
+    mt.client = httpx.Client(
+        base_url="https://api.groq.com/openai/v1",
+        headers={"Authorization": "Bearer gsk_test"},
+        transport=httpx.MockTransport(mt_handler),
+    )
+    assert mt.translate("Hello", "en", "hi") == "नमस्ते"
+    assert mt.translate("Hi", "en", "hi") == "नमस्ते"
+    assert seen_models == ["bad-model", engines.GroqMT.FALLBACK_MODEL, engines.GroqMT.FALLBACK_MODEL]

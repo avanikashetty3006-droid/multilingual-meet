@@ -108,16 +108,26 @@ speaker_client = SpeakerServiceClient()
 
 
 def generate_livekit_token(room_name: str, participant_identity: str, participant_name: str) -> str:
-    """Generates a LiveKit JWT token using livekit-api or dev fallback."""
+    """Generates a LiveKit JWT token using livekit-api (with nbf clock-skew leeway) or dev fallback."""
+    now = int(time.time())
     try:
+        import jwt as pyjwt
         from livekit.api import AccessToken, VideoGrants
+
         token = (
             AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
             .with_identity(participant_identity)
             .with_name(participant_name)
             .with_grants(VideoGrants(room_join=True, room=room_name))
         )
-        return token.to_jwt()
+        claims = token.claims.asdict()
+        claims.update({
+            "sub": participant_identity,
+            "iss": LIVEKIT_API_KEY,
+            "nbf": now - 300,  # tolerate up to 5 min local clock drift vs LiveKit Cloud
+            "exp": now + int(token.ttl.total_seconds()),
+        })
+        return pyjwt.encode(claims, LIVEKIT_API_SECRET, algorithm="HS256")
     except Exception as e:
         logger.warning(f"Using fallback dev token generation ({e})")
         import hmac
@@ -126,7 +136,8 @@ def generate_livekit_token(room_name: str, participant_identity: str, participan
 
         header = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()).decode().rstrip("=")
         payload_data = {
-            "exp": int(time.time()) + 86400,
+            "nbf": now - 300,
+            "exp": now + 86400,
             "iss": LIVEKIT_API_KEY,
             "sub": participant_identity,
             "name": participant_name,

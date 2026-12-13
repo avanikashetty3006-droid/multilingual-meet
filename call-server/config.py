@@ -30,7 +30,9 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "secret")
 MOCK = os.getenv("MOCK", "1") == "1"
 
 # Network thresholds (from shared/config.yaml with defaults; overridable by env)
-GOOD_RTT_MAX_MS = float(net_cfg.get("good_rtt_max_ms", 150))
+GOOD_RTT_MAX_MS = float(
+    os.getenv("GOOD_RTT_MAX_MS", str(net_cfg.get("good_rtt_max_ms", 150)))
+)
 GOOD_PACKET_LOSS_MAX_PCT = float(net_cfg.get("good_packet_loss_max_pct", 2.0))
 GOOD_BITRATE_MIN_KBPS = float(net_cfg.get("good_bitrate_min_kbps", 500))
 SPEECH_SERVICE_LATENCY_MAX_MS = float(

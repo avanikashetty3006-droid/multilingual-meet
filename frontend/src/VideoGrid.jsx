@@ -48,17 +48,17 @@ export function VideoGrid({ activeSpeaker, participantsList = [] }) {
   return (
     <div className="video-grid-container" style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '8px' }}>
       {/* Top action row */}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 4px' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 4px', flexShrink: 0 }}>
         <button
           type="button"
           onClick={() => setShowRoster(!showRoster)}
           style={{
-            background: showRoster ? '#D3A376' : 'rgba(39, 44, 56, 0.8)',
-            color: showRoster ? '#3E2522' : '#f3f4f6',
-            border: '1px solid #374151',
-            borderRadius: '6px',
-            padding: '4px 10px',
-            fontSize: '11px',
+            background: showRoster ? '#d3a376' : 'rgba(33, 21, 38, 0.85)',
+            color: showRoster ? '#171019' : '#e8e2e8',
+            border: '1px solid rgba(162, 143, 165, 0.25)',
+            borderRadius: '8px',
+            padding: '5px 11px',
+            fontSize: '12px',
             fontWeight: 700,
             cursor: 'pointer',
           }}
@@ -70,9 +70,10 @@ export function VideoGrid({ activeSpeaker, participantsList = [] }) {
       {/* Participant Roster Drawer */}
       {showRoster && (
         <div style={{
-          backgroundColor: '#1e222b',
-          border: '1px solid #374151',
-          borderRadius: '8px',
+          flexShrink: 0,
+          backgroundColor: '#171019',
+          border: '1px solid rgba(162, 143, 165, 0.25)',
+          borderRadius: '10px',
           padding: '8px 12px',
           maxHeight: '140px',
           overflowY: 'auto',
@@ -127,7 +128,7 @@ export function VideoGrid({ activeSpeaker, participantsList = [] }) {
       )}
 
       {/* Main Large Active Speaker Stage */}
-      <div style={{ flex: 1, minHeight: '260px', position: 'relative', borderRadius: '12px', overflow: 'hidden', border: '2px solid rgba(211, 163, 118, 0.4)' }}>
+      <div style={{ flex: 1, minHeight: 0, minWidth: 0, position: 'relative', borderRadius: '14px', overflow: 'hidden', border: '1px solid rgba(162, 143, 165, 0.22)', backgroundColor: '#100b10' }}>
         {mainTrack ? (
           <SingleVideoTile
             trackRef={mainTrack}
@@ -136,7 +137,7 @@ export function VideoGrid({ activeSpeaker, participantsList = [] }) {
             isSpotlight
           />
         ) : (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#9ca3af', backgroundColor: '#1e222b' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#a28fa5', backgroundColor: '#100b10' }}>
             <span>Waiting for video tracks...</span>
           </div>
         )}
@@ -144,7 +145,7 @@ export function VideoGrid({ activeSpeaker, participantsList = [] }) {
 
       {/* 20+ Scale Paginated Thumbnail Strip */}
       {otherTracks.length > 0 && (
-        <div style={{ height: '90px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ height: '90px', flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
           {totalPages > 1 && (
             <button
               type="button"
@@ -204,6 +205,7 @@ function SingleVideoTile({ trackRef, isHolder, isOverlap, isSpotlight = false })
   const identity = p.identity;
   const name = p.name || identity;
   const hasVideo = isTrackReference(trackRef) && !trackRef.publication?.isMuted;
+  const isLocalCamera = p.isLocal && trackRef.source === Track.Source.Camera;
 
   let speakerClass = '';
   let badgeText = '';
@@ -225,12 +227,12 @@ function SingleVideoTile({ trackRef, isHolder, isOverlap, isSpotlight = false })
         height: '100%',
         borderRadius: isSpotlight ? '0' : '8px',
         overflow: 'hidden',
-        backgroundColor: '#121418',
-        border: isHolder ? '2px solid #D3A376' : isOverlap ? '2px solid #f59e0b' : '1px solid #374151',
+        backgroundColor: '#100b10',
+        border: isHolder ? '2px solid #d3a376' : isOverlap ? '2px solid #f59e0b' : isSpotlight ? 'none' : '1px solid rgba(162, 143, 165, 0.22)',
       }}
     >
       {hasVideo ? (
-        <VideoTrack trackRef={trackRef} className="track-video" />
+        <VideoTrack trackRef={trackRef} className={isLocalCamera ? 'track-video mirrored' : 'track-video'} />
       ) : (
         <div className="avatar-placeholder" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
           <div className="avatar-circle" style={{

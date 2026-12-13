@@ -205,3 +205,20 @@ def test_empty_public_url_returns_relative_audio_path(tmp_path):
     r = p.run(tone(), "auto", ["hi", "kn"], True)
     assert r["translations"]["hi"]["audio_url"].startswith("/audio/")
     assert r["translations"]["kn"]["audio_url"].startswith("/audio/")
+
+
+def test_phantom_hallucination_and_punctuation_dropped(mk):
+    segs = [
+        {"text": "...", "no_speech_prob": 0.05, "avg_logprob": -0.2},
+        {"text": " Thanks.", "no_speech_prob": 0.35, "avg_logprob": -0.4},
+        {"text": " Hello team.", "no_speech_prob": 0.05, "avg_logprob": -0.2},
+    ]
+    r = mk(asr=FakeASR(segs)).run(tone(), "en", ["hi"], False)
+    assert r["source_text"] == "Hello team."
+
+
+def test_parallel_mt_translates_multiple_targets(mk):
+    mt = FakeMT()
+    r = mk(mt=mt).run(tone(), "en", ["hi", "kn", "ta"], False)
+    assert set(r["translations"]) == {"hi", "kn", "ta"}
+    assert {c[2] for c in mt.calls} == {"hi", "kn", "ta"}

@@ -21,6 +21,12 @@ log = logging.getLogger("speech-pipeline")
 NO_SPEECH_MAX = 0.6        # Whisper hallucination guard (see ROLE 3 prompt)
 AVG_LOGPROB_MIN = -1.0
 SILENCE_RMS = 0.009        # about 300 on the int16 scale: quieter than this is silence/noise, skip Whisper
+_PHANTOM_PHRASES = {
+    "thanks", "thanks.", "thank you", "thank you.",
+    "thank you for watching", "thank you for watching.",
+    "thanks for watching", "thanks for watching.",
+    "you", "you.", "bye", "bye.", "bye-bye.", "mbc",
+}
 
 
 def empty_result(detected: str) -> dict:
@@ -44,13 +50,19 @@ class Pipeline:
     def keep_segments(segments: List[dict]) -> str:
         kept = []
         for s in segments:
-            if s.get("no_speech_prob", 0.0) > NO_SPEECH_MAX or s.get("avg_logprob", 0.0) < AVG_LOGPROB_MIN:
+            no_speech = s.get("no_speech_prob", 0.0)
+            avg_lp = s.get("avg_logprob", 0.0)
+            if no_speech > NO_SPEECH_MAX or avg_lp < AVG_LOGPROB_MIN:
                 log.info("dropped likely hallucination: %r (no_speech=%.2f logprob=%.2f)",
-                         s.get("text"), s.get("no_speech_prob", 0), s.get("avg_logprob", 0))
+                         s.get("text"), no_speech, avg_lp)
                 continue
             t = (s.get("text") or "").strip()
-            if t:
-                kept.append(t)
+            if not t or not any(ch.isalnum() for ch in t):
+                continue
+            if t.lower() in _PHANTOM_PHRASES and (no_speech > 0.2 or avg_lp < -0.55):
+                log.info("dropped phantom phrase %r (no_speech=%.2f logprob=%.2f)", t, no_speech, avg_lp)
+                continue
+            kept.append(t)
         return " ".join(kept).strip()
 
     def _save_wav(self, wav_bytes: bytes) -> str:
@@ -83,17 +95,30 @@ class Pipeline:
             r["timings_ms"]["asr"] = asr_ms
             return r
 
-        # ---- MT (once per unique target language; one failure never fails the request)
+        # ---- MT (once per unique target language, in parallel for >1 targets; one failure never fails the request)
         t0 = time.perf_counter()
         translations: Dict[str, dict] = {}
-        for tgt in dict.fromkeys(tgt_langs):  # de-duplicate, keep order
+        unique_targets = list(dict.fromkeys(tgt_langs))
+        need_mt = []
+        for tgt in unique_targets:
             if tgt == detected:
                 translations[tgt] = {"text": text, "audio_url": None}
-                continue
+            else:
+                need_mt.append(tgt)
+        if len(need_mt) == 1:
+            tgt = need_mt[0]
             try:
                 translations[tgt] = {"text": self.mt.translate(text, detected, tgt), "audio_url": None}
             except Exception as e:
                 log.warning("MT %s->%s failed: %s", detected, tgt, e)
+        elif len(need_mt) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(need_mt))) as pool:
+                futs = [(tgt, pool.submit(self.mt.translate, text, detected, tgt)) for tgt in need_mt]
+                for tgt, fut in futs:
+                    try:
+                        translations[tgt] = {"text": fut.result(), "audio_url": None}
+                    except Exception as e:
+                        log.warning("MT %s->%s failed: %s", detected, tgt, e)
         mt_ms = ms_since(t0)
 
         # ---- TTS (only when a listener needs audio; never fails the request)

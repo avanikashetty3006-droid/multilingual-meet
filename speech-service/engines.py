@@ -1,11 +1,14 @@
 """Real ML engines (MOCK=0). Heavy libraries are imported lazily so MOCK=1 and the unit tests need none of them.
 
 Choose engines with environment variables (all CPU friendly, Windows friendly):
-  ASR  faster-whisper (CTranslate2, int8)             WHISPER_MODEL=base|small        (default base)
-  MT   MT_ENGINE=indictrans2 (default) | nllb
+  ASR  ASR_ENGINE=whisper (default) | groq
+         whisper     : faster-whisper (CTranslate2, int8) WHISPER_MODEL=tiny|base|small
+         groq        : Groq Whisper API (whisper-large-v3-turbo, requires GROQ_API_KEY)
+  MT   MT_ENGINE=indictrans2 (default) | nllb | groq
          indictrans2 : AI4Bharat IndicTrans2 distilled 200M, English pivot for Indic<->Indic. Needs a Hugging Face
                        login (gated models): `huggingface-cli login` and accept the terms on both model pages.
          nllb        : NLLB-200 distilled 600M via CTranslate2 int8 (no login; convert once, NLLB_CT2_DIR)
+         groq        : Groq LLM translation (llama-3.3-70b-versatile, requires GROQ_API_KEY)
   TTS  TTS_ENGINE=mms,gtts (default) : engines are tried in this order per sentence
          mms  : facebook/mms-tts-<lang> (offline, WAV)
          gtts : Google gTTS (needs internet; MP3 is converted to WAV with miniaudio)
@@ -51,6 +54,10 @@ class WhisperASR:
         log.info("loading faster-whisper %s on %s (%s, threads=%d)", model_name, device, compute, THREADS)
         self.model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=THREADS)
 
+    def preload(self) -> None:
+        """Run a short silent buffer at startup to warm CTranslate2/Whisper JIT."""
+        self.transcribe(np.zeros(8000, dtype=np.float32), "en", None)
+
     def transcribe(self, samples: np.ndarray, language: Optional[str], prev_text: Optional[str]) -> Tuple[List[dict], Optional[str]]:
         segs, info = self.model.transcribe(
             samples,
@@ -62,7 +69,11 @@ class WhisperASR:
             condition_on_previous_text=False,
         )
         out = [{"text": s.text, "no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob} for s in segs]
-        detected = info.language if info.language in WHISPER else None
+        raw_lang = (getattr(info, "language", None) or "").strip().lower()
+        detected = raw_lang if raw_lang in WHISPER else None
+        if language is None and raw_lang and detected is None:
+            log.info("dropped unsupported auto-detected language %r (likely noise hallucination)", raw_lang)
+            return [], None
         return out, detected
 
 
@@ -107,6 +118,16 @@ class NllbMT:
             if src_code not in self._tok:
                 self._tok[src_code] = self._AutoTokenizer.from_pretrained(self.tokenizer_name, src_lang=src_code)
             return self._tok[src_code]
+
+    def preload(self, langs: Tuple[str, ...] = ("en", "hi", "kn")) -> None:
+        """Load tokenizers and run a 1-word warmup so the first live chunk does not stall >12s."""
+        for lang in langs:
+            if lang in NLLB:
+                self._tokenizer(NLLB[lang])
+        try:
+            self.translate("Hello", "en", "hi")
+        except Exception as e:
+            log.warning("NLLB warmup skipped: %s", e)
 
     def translate(self, text: str, src: str, tgt: str) -> str:
         if src not in NLLB or tgt not in NLLB:
@@ -273,21 +294,187 @@ def build_tts(spec: str, device: str):
     return built[0] if len(built) == 1 else ChainTTS(built)
 
 
+_GROQ_LANG_NAMES = {
+    "english": "en",
+    "hindi": "hi",
+    "kannada": "kn",
+    "tamil": "ta",
+    "telugu": "te",
+    "malayalam": "ml",
+    "marathi": "mr",
+}
+_LANG_LABELS = {
+    "en": "English",
+    "hi": "Hindi",
+    "kn": "Kannada",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "ml": "Malayalam",
+    "mr": "Marathi",
+}
+
+
+def _make_groq_client(key: str):
+    import httpx  # type: ignore
+
+    return httpx.Client(
+        base_url="https://api.groq.com/openai/v1",
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=10.0,
+        limits=httpx.Limits(max_keepalive_connections=6, keepalive_expiry=15.0),
+    )
+
+
+def _post_with_retry(client, path: str, **kwargs):
+    import httpx  # type: ignore
+
+    for attempt in range(2):
+        try:
+            return client.post(path, **kwargs)
+        except (httpx.RemoteProtocolError, httpx.ConnectError):
+            if attempt == 1:
+                raise
+
+
+class GroqASR:
+    """Fast cloud ASR via Groq Whisper API (`whisper-large-v3-turbo`)."""
+
+    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
+        key = (api_key if api_key is not None else os.getenv("GROQ_API_KEY", "")).strip()
+        if not key:
+            raise RuntimeError("GROQ_API_KEY is not set for ASR_ENGINE=groq")
+        self.model = (model or os.getenv("GROQ_ASR_MODEL", "whisper-large-v3-turbo")).strip()
+        self.client = _make_groq_client(key)
+
+    def transcribe(self, samples: np.ndarray, language: Optional[str], prev_text: Optional[str]) -> Tuple[List[dict], Optional[str]]:
+        wav_bytes = encode_wav(samples, 16000)
+        data = {"model": self.model, "response_format": "verbose_json"}
+        if language and language in WHISPER:
+            data["language"] = WHISPER[language]
+        if prev_text:
+            data["prompt"] = prev_text
+
+        res = _post_with_retry(
+            self.client,
+            "/audio/transcriptions",
+            data=data,
+            files={"file": ("chunk.wav", wav_bytes, "audio/wav")},
+        )
+        res.raise_for_status()
+        body = res.json()
+
+        raw_lang = (body.get("language") or "").strip().lower()
+        detected = raw_lang if raw_lang in WHISPER else _GROQ_LANG_NAMES.get(raw_lang)
+        if language is None and raw_lang and detected is None:
+            log.info("dropped unsupported auto-detected language %r (likely noise hallucination)", raw_lang)
+            return [], None
+
+        segs = body.get("segments") or []
+        out = [
+            {
+                "text": s.get("text", ""),
+                "no_speech_prob": float(s.get("no_speech_prob", 0.0)),
+                "avg_logprob": float(s.get("avg_logprob", -0.2)),
+            }
+            for s in segs
+        ]
+        if not out and (body.get("text") or "").strip():
+            out = [{"text": body["text"], "no_speech_prob": 0.0, "avg_logprob": -0.2}]
+        return out, detected
+
+
+class GroqMT:
+    """Fast cloud MT via Groq chat completions (openai/gpt-oss-20b with llama-3.3-70b-versatile fallback)."""
+
+    DEFAULT_MODEL = "openai/gpt-oss-20b"
+    FALLBACK_MODEL = "llama-3.3-70b-versatile"
+
+    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
+        key = (api_key if api_key is not None else os.getenv("GROQ_API_KEY", "")).strip()
+        if not key:
+            raise RuntimeError("GROQ_API_KEY is not set for MT_ENGINE=groq")
+        self.model = (model or os.getenv("GROQ_MT_MODEL", self.DEFAULT_MODEL)).strip()
+        self.client = _make_groq_client(key)
+
+    def translate(self, text: str, src: str, tgt: str) -> str:
+        if src == tgt or not text.strip():
+            return text
+        if tgt not in _LANG_LABELS:
+            raise ValueError(f"unsupported target language {tgt}")
+        src_name = _LANG_LABELS.get(src, src)
+        tgt_name = _LANG_LABELS[tgt]
+        models_to_try = [self.model]
+        if self.model != self.FALLBACK_MODEL:
+            models_to_try.append(self.FALLBACK_MODEL)
+
+        last_err: Optional[Exception] = None
+        for model_id in models_to_try:
+            res = _post_with_retry(
+                self.client,
+                "/chat/completions",
+                json={
+                    "model": model_id,
+                    "temperature": 0,
+                    "max_tokens": 200,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                f"Translate conversational speech from {src_name} to natural, fluent {tgt_name} "
+                                f"using native {tgt_name} script. Output only the translation."
+                            ),
+                        },
+                        {"role": "user", "content": text},
+                    ],
+                },
+            )
+            if res.status_code in (400, 404):
+                last_err = RuntimeError(f"Groq model {model_id} returned {res.status_code}: {res.text[:200]}")
+                continue
+            res.raise_for_status()
+            body = res.json()
+            out = (body["choices"][0]["message"].get("content") or "").strip()
+            if out:
+                if model_id != self.model:
+                    self.model = model_id
+                return out
+            last_err = RuntimeError(f"Groq model {model_id} returned empty translation")
+        raise last_err or RuntimeError("Groq translation failed")
+
+
+def build_asr(name: str, device: str):
+    name = (name or "whisper").strip().lower()
+    if name in ("whisper", "local"):
+        return WhisperASR(device=device)
+    if name == "groq":
+        return GroqASR()
+    raise ValueError(f"unknown ASR_ENGINE '{name}' (use whisper or groq)")
+
+
 def build_mt(name: str, device: str):
     name = (name or "indictrans2").strip().lower()
     if name == "indictrans2":
         return IndicTrans2MT(device=device)
     if name == "nllb":
         return NllbMT(device=device)
-    raise ValueError(f"unknown MT_ENGINE '{name}' (use indictrans2 or nllb)")
+    if name == "groq":
+        return GroqMT()
+    raise ValueError(f"unknown MT_ENGINE '{name}' (use indictrans2, nllb, or groq)")
 
 
 def load_real_pipeline_parts(preload_voices=SUPPORTED):
     """Load all three engines. Raises if something is missing (main.py reports that instead of crashing)."""
-    env_preload = parse_list(os.getenv("PRELOAD_VOICES", ""))
-    voices = tuple(env_preload) if env_preload else tuple(preload_voices)
+    raw_preload = os.getenv("PRELOAD_VOICES", "")
+    if raw_preload.strip().lower() == "none":
+        voices: Tuple[str, ...] = ()
+    else:
+        env_preload = parse_list(raw_preload)
+        voices = tuple(env_preload) if env_preload else tuple(preload_voices)
     device = pick_device()
-    asr = WhisperASR(device=device)
+    asr_name = os.getenv("ASR_ENGINE", "whisper").strip().lower()
+    asr = WhisperASR(device=device) if asr_name in ("", "whisper", "local") else build_asr(asr_name, device)
+    if hasattr(asr, "preload"):
+        asr.preload()
     mt = build_mt(os.getenv("MT_ENGINE", "indictrans2"), device)
     if hasattr(mt, "preload"):
         mt.preload()

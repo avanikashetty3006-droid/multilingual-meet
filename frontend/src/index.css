@@ -537,7 +537,13 @@ input, select, textarea {
   padding: 0.8rem 1rem;
   color: var(--text-main);
   font-size: 0.95rem;
+  color-scheme: dark;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.select-custom option {
+  background-color: var(--vaak-dark-eggplant);
+  color: var(--vaak-warm-white);
 }
 
 .input-text:focus, .select-custom:focus {
@@ -654,6 +660,7 @@ input, select, textarea {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
   background-color: var(--vaak-onyx);
   color: var(--vaak-warm-white);
@@ -661,13 +668,16 @@ input, select, textarea {
 }
 
 .conf-header {
-  height: 60px;
+  min-height: 60px;
+  flex-shrink: 0;
   background-color: var(--vaak-black-aubergine);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 1.25rem;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 1.25rem;
   z-index: 40;
 }
 
@@ -728,6 +738,8 @@ input, select, textarea {
 
 .conf-body {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
   display: flex;
   overflow: hidden;
   position: relative;
@@ -735,6 +747,8 @@ input, select, textarea {
 
 .conf-stage {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -745,6 +759,8 @@ input, select, textarea {
 
 .conf-sidebar {
   width: 360px;
+  flex-shrink: 0;
+  min-height: 0;
   background-color: var(--vaak-deep-aubergine);
   border-left: 1px solid var(--border-subtle);
   display: flex;
@@ -766,6 +782,7 @@ input, select, textarea {
 
 .conf-footer {
   height: 72px;
+  flex-shrink: 0;
   background-color: var(--vaak-black-aubergine);
   border-top: 1px solid var(--border-subtle);
   display: flex;
@@ -843,13 +860,35 @@ input, select, textarea {
 /* Video Grid and Tiles */
 .video-grid-container {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   height: 100%;
   position: relative;
   overflow: hidden;
+}
+
+.video-tile {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--vaak-black-aubergine);
+}
+
+.track-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background-color: var(--vaak-onyx);
+}
+
+.track-video.mirrored {
+  transform: scaleX(-1);
 }
 
 .spotlight-wrap {
@@ -913,7 +952,129 @@ input, select, textarea {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
   padding: 1rem;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.subtitle-lane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 10px;
+}
+
+.main-lane {
+  flex: 1;
+}
+
+.overlap-lane {
+  max-height: 36%;
+  flex-shrink: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.lane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.lane-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+}
+
+.lane-badge.main {
+  background-color: rgba(211, 163, 118, 0.14);
+  border: 1px solid rgba(211, 163, 118, 0.35);
+  color: #e9c49e;
+}
+
+.lane-badge.overlap {
+  background-color: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+}
+
+.captions-feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.caption-empty {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background-color: rgba(33, 21, 38, 0.55);
+  border: 1px dashed var(--border-subtle);
+}
+
+.same-lang-hint {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #fde68a;
+  background-color: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: var(--radius-md);
+  padding: 9px 11px;
+  flex-shrink: 0;
+}
+
+.caption-entry {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--vaak-dark-eggplant);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid #d3a376;
+  animation: captionSlideIn 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.caption-entry.overlap-entry {
+  border-left-color: #f59e0b;
+  background-color: rgba(33, 21, 38, 0.65);
+}
+
+.caption-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: 0.74rem;
+}
+
+.speaker-name {
+  color: var(--vaak-warm-white);
+  font-weight: 700;
+}
+
+.lang-tag,
+.mode-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--vaak-smoked-plum);
+  color: var(--vaak-muted-lilac);
 }
 
 .subtitles-header {
