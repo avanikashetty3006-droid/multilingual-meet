@@ -458,6 +458,14 @@ class FallbackMT:
         self.primary = primary
         self.fallback = fallback
 
+    @property
+    def client(self):
+        return getattr(self.primary, "client", None)
+
+    @client.setter
+    def client(self, value):
+        self.primary.client = value
+
     def translate(self, text: str, src: str, tgt: str) -> str:
         try:
             return self.primary.translate(text, src, tgt)

@@ -61,6 +61,8 @@ services:
       WHISPER_MODEL: ${WHISPER_MODEL:-tiny}
       MT_BEAM: ${MT_BEAM:-1}
       HF_TOKEN: ${HF_TOKEN:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ASR_ENGINE: ${ASR_ENGINE:-whisper}
     volumes:
       - speech_models:/models
     restart: unless-stopped
