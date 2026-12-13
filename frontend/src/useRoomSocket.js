@@ -31,7 +31,7 @@ export function useRoomSocket({
 }) {
   const [participants, setParticipants] = useState([]);
   const [activeSpeaker, setActiveSpeaker] = useState({ holder: null, overlap: [] });
-  const [mode, setMode] = useState({ mode: 'subtitle', reason: 'initial_state' });
+  const [mode, setMode] = useState({ mode: 'audio', reason: 'initial_state' });
   const [connected, setConnected] = useState(false);
   const [lastNetStats, setLastNetStats] = useState(null);
 

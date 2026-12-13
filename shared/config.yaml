@@ -3,11 +3,11 @@ network:
   good_rtt_max_ms: 150
   good_packet_loss_max_pct: 2.0
   good_bitrate_min_kbps: 500
-  speech_service_latency_max_ms: 3000
+  speech_service_latency_max_ms: 4500
   stale_stats_seconds: 6.0
-  hysteresis_windows: 3
+  hysteresis_windows: 2
   window_seconds: 2.0
-  initial_mode: "subtitle"
+  initial_mode: "audio"
 
 audio:
   sample_rate: 16000
@@ -15,7 +15,7 @@ audio:
   frame_samples: 512
   frame_bytes: 1024
   min_chunk_ms: 400
-  max_chunk_sec: 3.0
+  max_chunk_sec: 1.5
 
 timeouts:
   speech_service_s: 12.0
@@ -27,5 +27,5 @@ limits:
 
 token:
   min_speech_ms: 200
-  release_silence_ms: 700
+  release_silence_ms: 400
   min_hold_ms: 1000

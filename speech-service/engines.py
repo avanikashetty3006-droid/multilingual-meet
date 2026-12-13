@@ -33,7 +33,7 @@ log = logging.getLogger("speech-engines")
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
 NLLB_TOKENIZER = os.getenv("NLLB_TOKENIZER", "facebook/nllb-200-distilled-600M")
 NLLB_CT2_DIR = os.getenv("NLLB_CT2_DIR", str(Path(__file__).parent / "models" / "nllb-600m-ct2"))
-MT_BEAM = int(os.getenv("MT_BEAM", "1"))
+MT_BEAM = int(os.getenv("MT_BEAM", "2"))
 THREADS = int(os.getenv("CPU_THREADS", "0")) or min(4, os.cpu_count() or 2)
 
 
