@@ -451,6 +451,21 @@ def build_asr(name: str, device: str):
     raise ValueError(f"unknown ASR_ENGINE '{name}' (use whisper or groq)")
 
 
+class FallbackMT:
+    """Uses primary MT (Groq API) and falls back to local MT on error."""
+
+    def __init__(self, primary, fallback):
+        self.primary = primary
+        self.fallback = fallback
+
+    def translate(self, text: str, src: str, tgt: str) -> str:
+        try:
+            return self.primary.translate(text, src, tgt)
+        except Exception as e:
+            log.warning("Primary MT failed (%s); falling back to local MT", e)
+            return self.fallback.translate(text, src, tgt)
+
+
 def build_mt(name: str, device: str):
     name = (name or "groq").strip().lower()
     if name == "indictrans2":
@@ -458,7 +473,13 @@ def build_mt(name: str, device: str):
     if name == "nllb":
         return NllbMT(device=device)
     if name == "groq":
-        return GroqMT()
+        primary = GroqMT()
+        try:
+            fallback = NllbMT(device=device)
+            return FallbackMT(primary, fallback)
+        except Exception as e:
+            log.warning("Local NLLB fallback unavailable (%s); using Groq only", e)
+            return primary
     raise ValueError(f"unknown MT_ENGINE '{name}' (use indictrans2, nllb, or groq)")
 
 
