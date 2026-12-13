@@ -30,7 +30,7 @@ from langs import MMS, NLLB, SUPPORTED, WHISPER
 
 log = logging.getLogger("speech-engines")
 
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
 NLLB_TOKENIZER = os.getenv("NLLB_TOKENIZER", "facebook/nllb-200-distilled-600M")
 NLLB_CT2_DIR = os.getenv("NLLB_CT2_DIR", str(Path(__file__).parent / "models" / "nllb-600m-ct2"))
 MT_BEAM = int(os.getenv("MT_BEAM", "2"))
