@@ -30,6 +30,7 @@ export function ConferenceView({ session, onLeave }) {
   const [micError, setMicError] = useState(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [muteOriginal, setMuteOriginal] = useState(true);
+  const [hasTranslatedAudio, setHasTranslatedAudio] = useState(false);
 
   const audioQueueRef = useRef(null);
   const micManagerRef = useRef(null);
@@ -87,6 +88,7 @@ export function ConferenceView({ session, onLeave }) {
     }
 
     if (msg.audio_url && msg.mode === 'audio') {
+      setHasTranslatedAudio(true);
       audioQueueRef.current?.enqueue(msg.audio_url);
     }
   }, []);
@@ -161,6 +163,7 @@ export function ConferenceView({ session, onLeave }) {
   const handleLangChange = (e) => {
     const newLang = e.target.value;
     setCurrentLang(newLang);
+    setHasTranslatedAudio(false);
     setLanguage(newLang);
   };
 
@@ -189,10 +192,7 @@ export function ConferenceView({ session, onLeave }) {
   };
 
   const isAudioMode = mode.mode === 'audio';
-  const hasOtherLanguages = participants.some(
-    (p) => p.participant_id !== session.participantId && p.lang !== currentLang
-  );
-  const suppressOriginalVoice = isAudioMode && muteOriginal && hasOtherLanguages;
+  const suppressOriginalVoice = isAudioMode && muteOriginal && hasTranslatedAudio;
 
   useEffect(() => {
     suppressOriginalRef.current = suppressOriginalVoice;
@@ -292,7 +292,7 @@ export function ConferenceView({ session, onLeave }) {
             </select>
           </label>
 
-          {isAudioMode && hasOtherLanguages && (
+          {isAudioMode && hasTranslatedAudio && (
             <button
               onClick={() => setMuteOriginal((v) => !v)}
               className="btn-outline"
