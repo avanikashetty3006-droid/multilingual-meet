@@ -19,6 +19,7 @@ import io
 import logging
 import os
 import shutil
+import sys
 import threading
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -37,22 +38,54 @@ MT_BEAM = int(os.getenv("MT_BEAM", "2"))
 THREADS = int(os.getenv("CPU_THREADS", "0")) or min(4, os.cpu_count() or 2)
 
 
-def pick_device() -> str:
+def _register_cuda_dll_dirs() -> None:
+    """Expose NVIDIA CUDA/cuDNN DLL folders on Windows when provided via env or site-packages."""
+    candidates = []
+    for raw in os.getenv("CUDA_DLL_DIRS", "").split(";"):
+        raw = raw.strip()
+        if raw:
+            candidates.append(Path(raw))
+    nv_root = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
+    if nv_root.is_dir():
+        candidates.extend(nv_root.glob("*/bin"))
+    for d in candidates:
+        if d.is_dir():
+            if hasattr(os, "add_dll_directory"):
+                try:
+                    os.add_dll_directory(str(d))
+                except OSError:
+                    pass
+            os.environ["PATH"] = f"{d};{os.environ.get('PATH', '')}"
+
+
+def _torch_cuda_available() -> bool:
     try:
         import torch  # type: ignore
-        if torch.cuda.is_available():
-            return "cuda"
+        return bool(torch.cuda.is_available())
     except Exception:
-        pass
+        return False
+
+
+def pick_device() -> str:
+    _register_cuda_dll_dirs()
+    forced = os.getenv("CT2_DEVICE", "").strip().lower()
+    if forced in ("cpu", "cuda"):
+        return forced
+    if _torch_cuda_available():
+        return "cuda"
     return "cpu"
 
 
 class WhisperASR:
     def __init__(self, model_name: str = WHISPER_MODEL, device: str = "cpu"):
         from faster_whisper import WhisperModel  # type: ignore
-        compute = "int8" if device == "cpu" else "float16"
-        log.info("loading faster-whisper %s on %s (%s, threads=%d)", model_name, device, compute, THREADS)
-        self.model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=THREADS)
+        compute = "int8" if device == "cpu" else os.getenv("WHISPER_CUDA_COMPUTE", "int8_float16")
+        self.beam_size = int(os.getenv("ASR_BEAM", "1"))
+        log.info("loading faster-whisper %s on %s (%s, threads=%d, beam=%d)", model_name, device, compute, THREADS, self.beam_size)
+        try:
+            self.model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=THREADS, local_files_only=True)
+        except Exception:
+            self.model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=THREADS)
 
     def preload(self) -> None:
         """Run a short silent buffer at startup to warm CTranslate2/Whisper JIT."""
@@ -62,7 +95,7 @@ class WhisperASR:
         segs, info = self.model.transcribe(
             samples,
             language=WHISPER.get(language) if language else None,
-            beam_size=1,
+            beam_size=self.beam_size,
             vad_filter=False,                      # the call server already cut the speech
             without_timestamps=True,               # skip timestamp tokens for lower CPU latency
             initial_prompt=prev_text or None,
@@ -105,8 +138,9 @@ class NllbMT:
                 raise FileNotFoundError(
                     f"NLLB model folder not found: {ct2_dir}. Convert it once with scripts/convert_nllb.ps1 "
                     "(see README) or set NLLB_CT2_DIR / NLLB_AUTO_CONVERT=1.")
-        log.info("loading NLLB CT2 model from %s (threads=%d, beam=%d)", ct2_dir, THREADS, MT_BEAM)
-        self.translator = ctranslate2.Translator(ct2_dir, device=device, compute_type="int8",
+        compute = "int8_float16" if device == "cuda" else "int8"
+        log.info("loading NLLB CT2 model from %s on %s (%s, threads=%d, beam=%d)", ct2_dir, device, compute, THREADS, MT_BEAM)
+        self.translator = ctranslate2.Translator(ct2_dir, device=device, compute_type=compute,
                                                  inter_threads=1, intra_threads=THREADS)
         self.tokenizer_name = tokenizer_name
         self._tok = {}
@@ -116,7 +150,10 @@ class NllbMT:
     def _tokenizer(self, src_code: str):
         with self._tok_lock:
             if src_code not in self._tok:
-                self._tok[src_code] = self._AutoTokenizer.from_pretrained(self.tokenizer_name, src_lang=src_code)
+                try:
+                    self._tok[src_code] = self._AutoTokenizer.from_pretrained(self.tokenizer_name, src_lang=src_code, local_files_only=True)
+                except Exception:
+                    self._tok[src_code] = self._AutoTokenizer.from_pretrained(self.tokenizer_name, src_lang=src_code)
             return self._tok[src_code]
 
     def preload(self, langs: Tuple[str, ...] = ("en", "hi", "kn")) -> None:
@@ -449,12 +486,52 @@ class GroqMT:
         raise last_err or RuntimeError("Groq translation failed")
 
 
+class FallbackASR:
+    """Uses primary ASR (Groq Whisper) and falls back lazily to local WhisperASR on 429/network error."""
+
+    def __init__(self, primary, fallback=None, fallback_factory=None):
+        self.primary = primary
+        self.fallback = fallback
+        self._fallback_factory = fallback_factory
+        self._lock = threading.Lock()
+
+    @property
+    def client(self):
+        return getattr(self.primary, "client", None)
+
+    @client.setter
+    def client(self, value):
+        self.primary.client = value
+
+    @property
+    def model(self):
+        return getattr(self.primary, "model", None)
+
+    def preload(self) -> None:
+        if hasattr(self.primary, "preload"):
+            self.primary.preload()
+
+    def transcribe(self, samples: np.ndarray, language: Optional[str], prev_text: Optional[str]) -> Tuple[List[dict], Optional[str]]:
+        try:
+            return self.primary.transcribe(samples, language, prev_text)
+        except Exception as e:  # noqa: BLE001
+            with self._lock:
+                if self.fallback is None and self._fallback_factory is not None:
+                    self.fallback = self._fallback_factory()
+                    if hasattr(self.fallback, "preload"):
+                        self.fallback.preload()
+            if self.fallback is None:
+                raise
+            log.warning("Primary ASR failed (%s); falling back to local ASR", e)
+            return self.fallback.transcribe(samples, language, prev_text)
+
+
 def build_asr(name: str, device: str):
     name = (name or "whisper").strip().lower()
     if name in ("whisper", "local"):
         return WhisperASR(device=device)
     if name == "groq":
-        return GroqASR()
+        return FallbackASR(GroqASR(), fallback_factory=lambda: WhisperASR(device=device))
     raise ValueError(f"unknown ASR_ENGINE '{name}' (use whisper or groq)")
 
 
@@ -465,6 +542,7 @@ class FallbackMT:
         self.primary = primary
         self.fallback = fallback
         self._fallback_factory = fallback_factory
+        self._lock = threading.Lock()
 
     @property
     def client(self):
@@ -478,8 +556,9 @@ class FallbackMT:
         try:
             return self.primary.translate(text, src, tgt)
         except Exception as e:
-            if self.fallback is None and self._fallback_factory is not None:
-                self.fallback = self._fallback_factory()
+            with self._lock:
+                if self.fallback is None and self._fallback_factory is not None:
+                    self.fallback = self._fallback_factory()
             if self.fallback is None:
                 raise
             log.warning("Primary MT failed (%s); falling back to local MT", e)
@@ -489,7 +568,8 @@ class FallbackMT:
 def build_mt(name: str, device: str):
     name = (name or "groq").strip().lower()
     if name == "indictrans2":
-        return IndicTrans2MT(device=device)
+        t_dev = "cuda" if _torch_cuda_available() else "cpu"
+        return IndicTrans2MT(device=t_dev)
     if name == "nllb":
         return NllbMT(device=device)
     if name == "groq":
@@ -507,6 +587,7 @@ def load_real_pipeline_parts(preload_voices=SUPPORTED):
         env_preload = parse_list(raw_preload)
         voices = tuple(env_preload) if env_preload else tuple(preload_voices)
     device = pick_device()
+    torch_device = "cuda" if _torch_cuda_available() else "cpu"
     asr_name = os.getenv("ASR_ENGINE", "whisper").strip().lower()
     asr = WhisperASR(device=device) if asr_name in ("", "whisper", "local") else build_asr(asr_name, device)
     if hasattr(asr, "preload"):
@@ -514,7 +595,7 @@ def load_real_pipeline_parts(preload_voices=SUPPORTED):
     mt = build_mt(os.getenv("MT_ENGINE", "groq"), device)
     if hasattr(mt, "preload"):
         mt.preload()
-    tts = build_tts(os.getenv("TTS_ENGINE", "mms,gtts"), device)
+    tts = build_tts(os.getenv("TTS_ENGINE", "mms,gtts"), torch_device)
     for lang in voices:   # preload all supported voices so no listener stalls on first speech
         try:
             tts._load(lang)

@@ -40,11 +40,19 @@ async function request(path, options = {}) {
     credentials: 'include', // essential for first-party httpOnly session cookies
   };
 
+  const method = (config.method || 'GET').toUpperCase();
+  const canRetry = method === 'GET' || path.endsWith('/join');
   let res;
-  try {
-    res = await fetch(url, config);
-  } catch (err) {
-    throw new ApiError('Network error. Unable to reach VAAK server.', 0, 'NETWORK_ERROR');
+  for (let attempt = 0; attempt < (canRetry ? 2 : 1); attempt++) {
+    try {
+      res = await fetch(url, config);
+      break;
+    } catch (err) {
+      if (attempt === (canRetry ? 1 : 0)) {
+        throw new ApiError('Network error. Unable to reach VAAK server.', 0, 'NETWORK_ERROR');
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    }
   }
 
   let body = null;

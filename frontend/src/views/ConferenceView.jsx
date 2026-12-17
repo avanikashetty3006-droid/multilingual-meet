@@ -183,6 +183,13 @@ export function ConferenceView({ session, onLeave }) {
       options={{
         adaptiveStream: true,
         dynacast: true,
+        videoCaptureDefaults: {
+          resolution: { width: 640, height: 360, frameRate: 20 },
+        },
+        publishDefaults: {
+          simulcast: false,
+          videoEncoding: { maxBitrate: 350_000, maxFramerate: 20 },
+        },
       }}
       className="conference-shell"
     >

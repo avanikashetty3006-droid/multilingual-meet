@@ -251,3 +251,38 @@ def test_groq_gpt_oss_sets_low_reasoning_effort_and_lazy_fallback(monkeypatch):
     assert mt.translate("Hello", "en", "hi") == "नमस्ते"
     assert seen["payload"]["model"] == "openai/gpt-oss-120b"
     assert seen["payload"]["reasoning_effort"] == "low"
+
+
+def test_groq_asr_falls_back_to_local_on_429(monkeypatch):
+    import httpx
+    import numpy as np
+
+    class DummyLocalASR:
+        def __init__(self, device):
+            self.device = device
+            self.preloaded = False
+            self.calls = 0
+
+        def preload(self):
+            self.preloaded = True
+
+        def transcribe(self, samples, language, prev_text):
+            self.calls += 1
+            return [{"text": "Fallback transcript", "no_speech_prob": 0.01, "avg_logprob": -0.2}], "en"
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    monkeypatch.setattr(engines, "WhisperASR", lambda device: DummyLocalASR(device))
+    asr = engines.build_asr("groq", "cuda")
+    assert isinstance(asr, engines.FallbackASR)
+    assert asr.fallback is None  # local Whisper must not load eagerly at startup
+
+    asr.client = httpx.Client(
+        base_url="https://api.groq.com/openai/v1",
+        headers={"Authorization": "Bearer gsk_test"},
+        transport=httpx.MockTransport(lambda req: httpx.Response(429, json={"error": {"message": "rate limit"}})),
+    )
+    segs, det = asr.transcribe(np.zeros(1600, dtype=np.float32), None, None)
+    assert det == "en"
+    assert segs[0]["text"] == "Fallback transcript"
+    assert asr.fallback is not None and asr.fallback.preloaded and asr.fallback.calls == 1
+

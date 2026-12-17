@@ -34,7 +34,9 @@ GOOD_RTT_MAX_MS = float(
     os.getenv("GOOD_RTT_MAX_MS", str(net_cfg.get("good_rtt_max_ms", 150)))
 )
 GOOD_PACKET_LOSS_MAX_PCT = float(net_cfg.get("good_packet_loss_max_pct", 2.0))
-GOOD_BITRATE_MIN_KBPS = float(net_cfg.get("good_bitrate_min_kbps", 500))
+GOOD_BITRATE_MIN_KBPS = float(
+    os.getenv("GOOD_BITRATE_MIN_KBPS", str(net_cfg.get("good_bitrate_min_kbps", 500)))
+)
 SPEECH_SERVICE_LATENCY_MAX_MS = float(
     os.getenv("SPEECH_SERVICE_LATENCY_MAX_MS", str(net_cfg.get("speech_service_latency_max_ms", 3000)))
 )
@@ -50,7 +52,7 @@ CHANNELS = int(audio_cfg.get("channels", 1))
 FRAME_SAMPLES = int(audio_cfg.get("frame_samples", 512))
 FRAME_BYTES = int(audio_cfg.get("frame_bytes", 1024))
 MIN_CHUNK_MS = int(audio_cfg.get("min_chunk_ms", 400))
-MAX_CHUNK_SEC = float(audio_cfg.get("max_chunk_sec", 3.0))
+MAX_CHUNK_SEC = float(os.getenv("MAX_CHUNK_SEC", str(audio_cfg.get("max_chunk_sec", 3.0))))
 
 # Timeouts
 SPEECH_SERVICE_TIMEOUT_S = float(os.getenv("SPEECH_SERVICE_TIMEOUT_S", str(timeout_cfg.get("speech_service_s", 12.0))))
