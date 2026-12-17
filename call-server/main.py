@@ -583,6 +583,7 @@ async def process_and_fanout_chunk(
             src_lang=getattr(speaker, "spoken_lang", None) or "auto",
             tgt_langs=tgt_langs,
             want_audio=want_audio,
+            prev_text=getattr(speaker, "last_source_text", "") or None,
         )
     finally:
         room.in_flight_speech_calls = max(0, room.in_flight_speech_calls - 1)
@@ -592,6 +593,8 @@ async def process_and_fanout_chunk(
 
     detected_lang = speech_result.get("detected_lang", speaker.lang)
     source_text = speech_result.get("source_text", "")
+    if len(source_text.split()) >= 2:
+        speaker.last_source_text = source_text[-120:]
     translations = speech_result.get("translations", {})
     timings = speech_result.get("timings_ms", {})
     speech_total_ms = int((time.time() - t0_speech) * 1000)

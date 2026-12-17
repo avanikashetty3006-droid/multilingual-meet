@@ -8,15 +8,16 @@ import {
 import { Track } from 'livekit-client';
 
 /**
- * 20+ Participant Scale Video Grid:
- * - Large Active Speaker Stage (spotlighting activeSpeaker.holder).
- * - Paginated thumbnail strip (6 per page) so 20+ participants do not choke rendering.
- * - Participant list panel showing languages and real-time speaking status.
+ * Landscape Multi-User Video Grid (20+ Participant Scale):
+ * - Equal side-by-side landscape divisions:
+ *   1 user -> 1x1 | 2 users -> 2x1 | 3-4 users -> 2x2 | 5-6 users -> 3x2
+ * - Paginated (6 per page) so 20+ participants never stack vertically or choke rendering.
+ * - Highlights activeSpeaker.holder and overlap directly on each participant's tile.
  */
 export function VideoGrid({ activeSpeaker, participantsList = [] }) {
-  const [thumbnailPage, setThumbnailPage] = useState(0);
+  const [page, setPage] = useState(0);
   const [showRoster, setShowRoster] = useState(false);
-  const THUMBNAILS_PER_PAGE = 6;
+  const TILES_PER_PAGE = 6;
 
   const tracks = useTracks(
     [
@@ -26,24 +27,28 @@ export function VideoGrid({ activeSpeaker, participantsList = [] }) {
     { onlySubscribed: false }
   );
 
+  // Order screen shares first, then active holder, then others, keeping a stable grid
   const holderId = activeSpeaker?.holder;
-  const overlapIds = activeSpeaker?.overlap || [];
+  const sortedTracks = [...tracks].sort((a, b) => {
+    if (a.source === Track.Source.ScreenShare && b.source !== Track.Source.ScreenShare) return -1;
+    if (b.source === Track.Source.ScreenShare && a.source !== Track.Source.ScreenShare) return 1;
+    if (a.participant.identity === holderId && b.participant.identity !== holderId) return -1;
+    if (b.participant.identity === holderId && a.participant.identity !== holderId) return 1;
+    if (a.participant.isLocal !== b.participant.isLocal) return a.participant.isLocal ? 1 : -1;
+    return 0;
+  });
 
-  // Identify track for the main active speaker stage
-  const mainTrack =
-    tracks.find((t) => t.participant.identity === holderId) ||
-    tracks.find((t) => !t.participant.isLocal) ||
-    tracks[0];
-
-  // Remaining tracks for thumbnail strip
-  const otherTracks = tracks.filter((t) => t !== mainTrack);
-  const totalPages = Math.max(1, Math.ceil(otherTracks.length / THUMBNAILS_PER_PAGE));
-  // People leave: the stored page can be past the last page. Clamp it so the strip is never blank.
-  const safePage = Math.min(thumbnailPage, totalPages - 1);
-  const visibleThumbnails = otherTracks.slice(
-    safePage * THUMBNAILS_PER_PAGE,
-    (safePage + 1) * THUMBNAILS_PER_PAGE
+  const totalPages = Math.max(1, Math.ceil(sortedTracks.length / TILES_PER_PAGE));
+  // People leave: clamp page so the grid is never blank.
+  const safePage = Math.min(page, totalPages - 1);
+  const visibleTracks = sortedTracks.slice(
+    safePage * TILES_PER_PAGE,
+    (safePage + 1) * TILES_PER_PAGE
   );
+
+  const count = visibleTracks.length;
+  const gridClass =
+    count <= 1 ? 'grid-1' : count === 2 ? 'grid-2' : count <= 4 ? 'grid-4' : 'grid-6';
 
   return (
     <div className="video-grid-container" style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '8px' }}>
@@ -127,80 +132,56 @@ export function VideoGrid({ activeSpeaker, participantsList = [] }) {
         </div>
       )}
 
-      {/* Main Large Active Speaker Stage */}
-      <div style={{ flex: 1, minHeight: 0, minWidth: 0, position: 'relative', borderRadius: '14px', overflow: 'hidden', border: '1px solid rgba(162, 143, 165, 0.22)', backgroundColor: '#100b10' }}>
-        {mainTrack ? (
-          <SingleVideoTile
-            trackRef={mainTrack}
-            isHolder={activeSpeaker?.holder === mainTrack.participant.identity}
-            isOverlap={activeSpeaker?.overlap?.includes(mainTrack.participant.identity)}
-            isSpotlight
-          />
-        ) : (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#a28fa5', backgroundColor: '#100b10' }}>
-            <span>Waiting for video tracks...</span>
-          </div>
-        )}
-      </div>
+      {/* Divided Landscape Video Grid */}
+      {count > 0 ? (
+        <div className={`video-stage-grid ${gridClass}`}>
+          {visibleTracks.map((trackRef) => (
+            <SingleVideoTile
+              key={`${trackRef.participant.identity}-${trackRef.source}`}
+              trackRef={trackRef}
+              isHolder={activeSpeaker?.holder === trackRef.participant.identity}
+              isOverlap={activeSpeaker?.overlap?.includes(trackRef.participant.identity)}
+              isCompact={count >= 5}
+            />
+          ))}
+        </div>
+      ) : (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '14px', border: '1px solid rgba(162, 143, 165, 0.22)', color: '#a28fa5', backgroundColor: '#100b10' }}>
+          <span>Waiting for video tracks...</span>
+        </div>
+      )}
 
-      {/* 20+ Scale Paginated Thumbnail Strip */}
-      {otherTracks.length > 0 && (
-        <div style={{ height: '90px', flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
-          {totalPages > 1 && (
-            <button
-              type="button"
-              onClick={() => setThumbnailPage(Math.max(0, safePage - 1))}
-              disabled={safePage === 0}
-              style={{
-                padding: '8px 10px',
-                borderRadius: '6px',
-                backgroundColor: '#272c38',
-                color: '#fff',
-                border: '1px solid #374151',
-                cursor: safePage === 0 ? 'not-allowed' : 'pointer',
-                opacity: safePage === 0 ? 0.4 : 1,
-              }}
-            >
-              &lsaquo;
-            </button>
-          )}
-
-          <div style={{ flex: 1, display: 'grid', gridTemplateColumns: `repeat(${Math.min(visibleThumbnails.length, THUMBNAILS_PER_PAGE)}, 1fr)`, gap: '6px', height: '100%' }}>
-            {visibleThumbnails.map((trackRef) => (
-              <SingleVideoTile
-                key={`${trackRef.participant.identity}-${trackRef.source}`}
-                trackRef={trackRef}
-                isHolder={activeSpeaker?.holder === trackRef.participant.identity}
-                isOverlap={activeSpeaker?.overlap?.includes(trackRef.participant.identity)}
-              />
-            ))}
-          </div>
-
-          {totalPages > 1 && (
-            <button
-              type="button"
-              onClick={() => setThumbnailPage(Math.min(totalPages - 1, safePage + 1))}
-              disabled={safePage >= totalPages - 1}
-              style={{
-                padding: '8px 10px',
-                borderRadius: '6px',
-                backgroundColor: '#272c38',
-                color: '#fff',
-                border: '1px solid #374151',
-                cursor: safePage >= totalPages - 1 ? 'not-allowed' : 'pointer',
-                opacity: safePage >= totalPages - 1 ? 0.4 : 1,
-              }}
-            >
-              &rsaquo;
-            </button>
-          )}
+      {/* Pagination Bar (only when >6 tracks) */}
+      {totalPages > 1 && (
+        <div className="video-pagination">
+          <button
+            type="button"
+            onClick={() => setPage(Math.max(0, safePage - 1))}
+            disabled={safePage === 0}
+            className="btn-outline"
+            style={{ padding: '4px 10px', fontSize: '12px', opacity: safePage === 0 ? 0.4 : 1 }}
+          >
+            &lsaquo; Prev
+          </button>
+          <span style={{ fontSize: '12px', color: 'var(--vaak-muted-lilac)' }}>
+            Page {safePage + 1} / {totalPages}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPage(Math.min(totalPages - 1, safePage + 1))}
+            disabled={safePage >= totalPages - 1}
+            className="btn-outline"
+            style={{ padding: '4px 10px', fontSize: '12px', opacity: safePage >= totalPages - 1 ? 0.4 : 1 }}
+          >
+            Next &rsaquo;
+          </button>
         </div>
       )}
     </div>
   );
 }
 
-function SingleVideoTile({ trackRef, isHolder, isOverlap, isSpotlight = false }) {
+function SingleVideoTile({ trackRef, isHolder, isOverlap, isCompact = false }) {
   const p = trackRef.participant;
   const identity = p.identity;
   const name = p.name || identity;
@@ -219,52 +200,41 @@ function SingleVideoTile({ trackRef, isHolder, isOverlap, isSpotlight = false })
   }
 
   return (
-    <div
-      className={`video-tile ${speakerClass}`}
-      style={{
-        position: 'relative',
-        width: '100%',
-        height: '100%',
-        borderRadius: isSpotlight ? '0' : '8px',
-        overflow: 'hidden',
-        backgroundColor: '#100b10',
-        border: isHolder ? '2px solid #d3a376' : isOverlap ? '2px solid #f59e0b' : isSpotlight ? 'none' : '1px solid rgba(162, 143, 165, 0.22)',
-      }}
-    >
+    <div className={`video-tile ${speakerClass}`}>
       {hasVideo ? (
         <VideoTrack trackRef={trackRef} className={isLocalCamera ? 'track-video mirrored' : 'track-video'} />
       ) : (
         <div className="avatar-placeholder" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
           <div className="avatar-circle" style={{
-            width: isSpotlight ? '64px' : '32px',
-            height: isSpotlight ? '64px' : '32px',
-            fontSize: isSpotlight ? '1.5rem' : '0.8rem',
+            width: isCompact ? '48px' : '64px',
+            height: isCompact ? '48px' : '64px',
+            fontSize: isCompact ? '1.1rem' : '1.45rem',
             borderRadius: '50%',
-            backgroundColor: '#3E2522',
-            color: '#FFF2DF',
+            backgroundColor: '#211526',
+            color: '#e8e2e8',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             fontWeight: 'bold',
-            border: '2px solid #D3A376'
+            border: '2px solid #d3a376'
           }}>
             {name.substring(0, 2).toUpperCase()}
           </div>
         </div>
       )}
 
-      <div className="tile-overlay" style={{ position: 'absolute', bottom: '6px', left: '8px', right: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', pointerEvents: 'none' }}>
-        <span className="tile-name" style={{ fontSize: isSpotlight ? '13px' : '10px', backgroundColor: 'rgba(0,0,0,0.6)', padding: '2px 6px', borderRadius: '4px', color: '#fff' }}>
+      <div className="tile-overlay" style={{ position: 'absolute', bottom: '8px', left: '10px', right: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', pointerEvents: 'none' }}>
+        <span className="tile-name" style={{ fontSize: isCompact ? '11px' : '13px', backgroundColor: 'rgba(16,11,16,0.75)', padding: '3px 8px', borderRadius: '6px', color: '#fff' }}>
           {name} {p.isLocal && '(You)'}
         </span>
         {badgeText && (
           <span className="speaker-badge" style={{
-            fontSize: '10px',
+            fontSize: '11px',
             fontWeight: 700,
-            padding: '2px 6px',
-            borderRadius: '4px',
-            backgroundColor: isHolder ? '#D3A376' : '#f59e0b',
-            color: '#3E2522'
+            padding: '3px 8px',
+            borderRadius: '6px',
+            backgroundColor: isHolder ? '#d3a376' : '#f59e0b',
+            color: '#171019'
           }}>
             {badgeText}
           </span>

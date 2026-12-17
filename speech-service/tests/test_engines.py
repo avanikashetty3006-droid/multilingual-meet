@@ -184,7 +184,7 @@ def test_groq_retries_once_on_stale_connection(monkeypatch):
     def asr_handler(request):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+            raise httpx.WriteTimeout("The write operation timed out")
         return httpx.Response(200, json={
             "language": "en",
             "text": "Recovered chunk",
@@ -227,3 +227,27 @@ def test_groq_mt_pins_working_fallback_after_404(monkeypatch):
     assert mt.translate("Hello", "en", "hi") == "नमस्ते"
     assert mt.translate("Hi", "en", "hi") == "नमस्ते"
     assert seen_models == ["bad-model", engines.GroqMT.FALLBACK_MODEL, engines.GroqMT.FALLBACK_MODEL]
+
+
+def test_groq_gpt_oss_sets_low_reasoning_effort_and_lazy_fallback(monkeypatch):
+    import json
+    import httpx
+
+    seen = {}
+
+    def mt_handler(request):
+        seen["payload"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "नमस्ते"}}]})
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    mt = engines.build_mt("groq", "cpu")
+    assert isinstance(mt, engines.FallbackMT)
+    assert mt.fallback is None  # NllbMT must not load eagerly at startup
+    mt.client = httpx.Client(
+        base_url="https://api.groq.com/openai/v1",
+        headers={"Authorization": "Bearer gsk_test"},
+        transport=httpx.MockTransport(mt_handler),
+    )
+    assert mt.translate("Hello", "en", "hi") == "नमस्ते"
+    assert seen["payload"]["model"] == "openai/gpt-oss-120b"
+    assert seen["payload"]["reasoning_effort"] == "low"

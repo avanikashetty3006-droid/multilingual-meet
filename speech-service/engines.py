@@ -331,7 +331,7 @@ def _post_with_retry(client, path: str, **kwargs):
     for attempt in range(2):
         try:
             return client.post(path, **kwargs)
-        except (httpx.RemoteProtocolError, httpx.ConnectError):
+        except (httpx.RemoteProtocolError, httpx.ConnectError, httpx.WriteTimeout, httpx.ConnectTimeout):
             if attempt == 1:
                 raise
 
@@ -345,6 +345,13 @@ class GroqASR:
             raise RuntimeError("GROQ_API_KEY is not set for ASR_ENGINE=groq")
         self.model = (model or os.getenv("GROQ_ASR_MODEL", "whisper-large-v3-turbo")).strip()
         self.client = _make_groq_client(key)
+
+    def preload(self) -> None:
+        """Warm TCP/TLS connection to api.groq.com so the first live chunk does not hit cold handshake delay."""
+        try:
+            self.client.get("/models")
+        except Exception as e:
+            log.warning("Groq TLS warmup skipped: %s", e)
 
     def transcribe(self, samples: np.ndarray, language: Optional[str], prev_text: Optional[str]) -> Tuple[List[dict], Optional[str]]:
         wav_bytes = encode_wav(samples, 16000)
@@ -384,10 +391,10 @@ class GroqASR:
 
 
 class GroqMT:
-    """Fast cloud MT via Groq chat completions (openai/gpt-oss-20b with llama-3.3-70b-versatile fallback)."""
+    """Fast cloud MT via Groq chat completions (openai/gpt-oss-120b with gpt-oss-20b fallback)."""
 
-    DEFAULT_MODEL = "openai/gpt-oss-20b"
-    FALLBACK_MODEL = "llama-3.3-70b-versatile"
+    DEFAULT_MODEL = "openai/gpt-oss-120b"
+    FALLBACK_MODEL = "openai/gpt-oss-20b"
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         key = (api_key if api_key is not None else os.getenv("GROQ_API_KEY", "")).strip()
@@ -409,25 +416,25 @@ class GroqMT:
 
         last_err: Optional[Exception] = None
         for model_id in models_to_try:
-            res = _post_with_retry(
-                self.client,
-                "/chat/completions",
-                json={
-                    "model": model_id,
-                    "temperature": 0,
-                    "max_tokens": 200,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": (
-                                f"Translate conversational speech from {src_name} to natural, fluent {tgt_name} "
-                                f"using native {tgt_name} script. Output only the translation."
-                            ),
-                        },
-                        {"role": "user", "content": text},
-                    ],
-                },
-            )
+            payload = {
+                "model": model_id,
+                "temperature": 0,
+                "max_tokens": 200,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            f"Translate conversational speech from {src_name} to natural, fluent {tgt_name} "
+                            f"using native {tgt_name} script. Output only the translation."
+                        ),
+                    },
+                    {"role": "user", "content": text},
+                ],
+            }
+            if "gpt-oss" in model_id:
+                # Avoid multi-second hidden reasoning chains on real-time translation chunks
+                payload["reasoning_effort"] = "low"
+            res = _post_with_retry(self.client, "/chat/completions", json=payload)
             if res.status_code in (400, 404):
                 last_err = RuntimeError(f"Groq model {model_id} returned {res.status_code}: {res.text[:200]}")
                 continue
@@ -452,11 +459,12 @@ def build_asr(name: str, device: str):
 
 
 class FallbackMT:
-    """Uses primary MT (Groq API) and falls back to local MT on error."""
+    """Uses primary MT (Groq API) and falls back lazily to local MT on error."""
 
-    def __init__(self, primary, fallback):
+    def __init__(self, primary, fallback=None, fallback_factory=None):
         self.primary = primary
         self.fallback = fallback
+        self._fallback_factory = fallback_factory
 
     @property
     def client(self):
@@ -470,6 +478,10 @@ class FallbackMT:
         try:
             return self.primary.translate(text, src, tgt)
         except Exception as e:
+            if self.fallback is None and self._fallback_factory is not None:
+                self.fallback = self._fallback_factory()
+            if self.fallback is None:
+                raise
             log.warning("Primary MT failed (%s); falling back to local MT", e)
             return self.fallback.translate(text, src, tgt)
 
@@ -482,12 +494,7 @@ def build_mt(name: str, device: str):
         return NllbMT(device=device)
     if name == "groq":
         primary = GroqMT()
-        try:
-            fallback = NllbMT(device=device)
-            return FallbackMT(primary, fallback)
-        except Exception as e:
-            log.warning("Local NLLB fallback unavailable (%s); using Groq only", e)
-            return primary
+        return FallbackMT(primary, fallback_factory=lambda: NllbMT(device=device))
     raise ValueError(f"unknown MT_ENGINE '{name}' (use indictrans2, nllb, or groq)")
 
 

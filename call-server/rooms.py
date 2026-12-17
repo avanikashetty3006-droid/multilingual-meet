@@ -46,6 +46,7 @@ class Participant:
     chunker: ParticipantAudioChunker = field(init=False)
     latest_net_stats: Optional[Dict[str, Any]] = None
     latest_net_stats_ts: float = 0.0
+    last_source_text: str = ""
 
     def __post_init__(self):
         self.net_state = ListenerNetworkState(
