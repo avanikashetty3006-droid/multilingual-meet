@@ -6,7 +6,7 @@ import {
   useRoomContext,
 } from '@livekit/components-react';
 import { Track, RoomEvent } from 'livekit-client';
-import { Copy, Check, PhoneOff, Activity, Globe, ShieldAlert } from 'lucide-react';
+import { Copy, Check, PhoneOff, Activity, Globe, ShieldAlert, Volume2, VolumeX } from 'lucide-react';
 
 import { VideoGrid } from '../VideoGrid';
 import { SubtitlePanel } from '../SubtitlePanel';
@@ -29,34 +29,51 @@ export function ConferenceView({ session, onLeave }) {
   const [lastChunkDelayMs, setLastChunkDelayMs] = useState(null);
   const [micError, setMicError] = useState(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [muteOriginal, setMuteOriginal] = useState(true);
 
   const audioQueueRef = useRef(null);
   const micManagerRef = useRef(null);
   const liveKitStatsGetterRef = useRef(null);
   const mutedRef = useRef(!session.initialMic);
+  const duckedRef = useRef(false);
+  const suppressOriginalRef = useRef(false);
 
-  // AudioQueue with ducking
+  const applyCallAudioVolume = useCallback(() => {
+    const suppress = suppressOriginalRef.current;
+    const ducked = duckedRef.current;
+    document.querySelectorAll('audio').forEach((el) => {
+      if (el === audioQueueRef.current?.currentAudio) return;
+      if (suppress) {
+        el.muted = true;
+        el.volume = 0;
+      } else {
+        el.muted = false;
+        el.volume = ducked ? 0.15 : 1.0;
+      }
+    });
+  }, []);
+
+  // AudioQueue with ducking + MutationObserver so new LiveKit <audio> elements never leak raw voice in Audio Mode
   useEffect(() => {
-    const duckCallAudio = (duck) => {
-      document.querySelectorAll('audio').forEach((el) => {
-        if (el === audioQueueRef.current?.currentAudio) return;
-        if (duck) {
-          if (el.dataset.origVolume === undefined) el.dataset.origVolume = String(el.volume);
-          el.volume = 0.15;
-        } else if (el.dataset.origVolume !== undefined) {
-          el.volume = Number(el.dataset.origVolume);
-          delete el.dataset.origVolume;
-        }
-      });
-    };
-
     audioQueueRef.current = new AudioQueue({
-      onDuckStart: () => duckCallAudio(true),
-      onDuckEnd: () => duckCallAudio(false),
+      onDuckStart: () => {
+        duckedRef.current = true;
+        applyCallAudioVolume();
+      },
+      onDuckEnd: () => {
+        duckedRef.current = false;
+        applyCallAudioVolume();
+      },
     });
 
-    return () => audioQueueRef.current?.clear();
-  }, []);
+    const observer = new MutationObserver(() => applyCallAudioVolume());
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    return () => {
+      observer.disconnect();
+      audioQueueRef.current?.clear();
+    };
+  }, [applyCallAudioVolume]);
 
   const handleTranslation = useCallback((msg) => {
     if (msg.ts_ms) {
@@ -172,6 +189,15 @@ export function ConferenceView({ session, onLeave }) {
   };
 
   const isAudioMode = mode.mode === 'audio';
+  const hasOtherLanguages = participants.some(
+    (p) => p.participant_id !== session.participantId && p.lang !== currentLang
+  );
+  const suppressOriginalVoice = isAudioMode && muteOriginal && hasOtherLanguages;
+
+  useEffect(() => {
+    suppressOriginalRef.current = suppressOriginalVoice;
+    applyCallAudioVolume();
+  }, [suppressOriginalVoice, applyCallAudioVolume]);
 
   return (
     <LiveKitRoom
@@ -265,6 +291,18 @@ export function ConferenceView({ session, onLeave }) {
               <option value="mr">Marathi (मराठी)</option>
             </select>
           </label>
+
+          {isAudioMode && hasOtherLanguages && (
+            <button
+              onClick={() => setMuteOriginal((v) => !v)}
+              className="btn-outline"
+              style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+              title="Mute speaker's original voice while listening to translated audio"
+            >
+              {muteOriginal ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              <span>{muteOriginal ? 'Original: Muted' : 'Original: On'}</span>
+            </button>
+          )}
 
           <button
             onClick={() => setShowDebug(!showDebug)}
