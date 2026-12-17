@@ -19,7 +19,7 @@ from langs import SUPPORTED
 log = logging.getLogger("speech-pipeline")
 
 NO_SPEECH_MAX = 0.6        # Whisper hallucination guard (see ROLE 3 prompt)
-AVG_LOGPROB_MIN = -1.0
+AVG_LOGPROB_MIN = -1.35
 SILENCE_RMS = 0.009        # about 300 on the int16 scale: quieter than this is silence/noise, skip Whisper
 _PHANTOM_PHRASES = {
     "thanks", "thanks.", "thank you", "thank you.",
